@@ -1729,8 +1729,10 @@ func find_target(unit: Combatant) -> Combatant:
 		var bucket_indices: Array = [origin_bucket] if bucket_offset == 0 else [origin_bucket - bucket_offset, origin_bucket + bucket_offset]
 		for bucket_index in bucket_indices:
 			for candidate_value in buckets.get(bucket_index, []):
-				var candidate: Combatant = candidate_value
-				if not is_instance_valid(candidate) or candidate.dead or not candidate.is_targetable_by(unit):
+				if not is_instance_valid(candidate_value):
+					continue
+				var candidate := candidate_value as Combatant
+				if candidate == null or candidate.dead or not candidate.is_targetable_by(unit):
 					continue
 				var distance := absf(candidate.position.x - unit.position.x)
 				if distance < best_distance:
@@ -1786,8 +1788,10 @@ func get_units_in_range(team_id: int, center_x: float, radius: float, excluded: 
 	var last_bucket := floori((center_x + radius) / SPATIAL_BUCKET_SIZE) + 1
 	for bucket_index in range(first_bucket, last_bucket + 1):
 		for candidate_value in buckets.get(bucket_index, []):
-			var candidate: Combatant = candidate_value
-			if not is_instance_valid(candidate) or candidate.dead or candidate == excluded:
+			if not is_instance_valid(candidate_value):
+				continue
+			var candidate := candidate_value as Combatant
+			if candidate == null or candidate.dead or candidate == excluded:
 				continue
 			if absf(candidate.position.x - center_x) <= radius:
 				result.append(candidate)

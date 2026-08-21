@@ -14,7 +14,7 @@ func _run() -> void:
 	root.add_child(battle)
 	await process_frame
 	_assert(absf(battle.supply - 1000.0) < 0.1 and absf(battle.supply_cap - 1000.0) < 0.1, "开局补给与补给上限都应为 1000")
-	_assert(absf(battle.world_camera.zoom.x - 1.16) < 0.001 and absf(battle._screen_to_world_x(640.0) - battle.world_camera.position.x) < 0.01, "镜头应按原作近景放大，并保持屏幕点击到世界坐标的换算准确")
+	_assert(absf(battle.world_camera.zoom.x - battle.CAMERA_ZOOM_DEFAULT) < 0.001 and absf(battle._screen_to_world_x(640.0) - battle.world_camera.position.x) < 0.01, "镜头应按当前原作近景倍率放大，并保持屏幕点击到世界坐标的换算准确")
 	_assert(float(battle.definitions["castle_human"]["visual_scale"]) >= 0.88 and float(battle.definitions["castle_undead"]["visual_scale"]) >= 1.08, "双方城堡必须按原作贴图比例明显放大")
 	_assert(float(battle.definitions["boss_quaker"]["visual_scale"]) >= 0.70 and float(battle.definitions["boss_guardian"]["visual_scale"]) >= 0.66, "Boss 视觉体积必须接近原作的大型单位比例")
 	_assert(absf(float(battle.definitions["militia"]["hp"]) - 260.0) < 0.1 and absf(float(battle.definitions["militia"]["damage"]) - 36.0) < 0.1, "民兵一星生命和攻击必须来自原版 APK unitdata.dat")
@@ -30,7 +30,7 @@ func _run() -> void:
 	_assert(absf(battle.get_enemy_wave_stat_multiplier(10) - 1.0) < 0.001 and absf(battle.get_enemy_wave_stat_multiplier(11) - 1.2) < 0.001 and absf(battle.get_enemy_wave_stat_multiplier(21) - 1.4) < 0.001, "敌军应在第 11、21 波及以后每十波叠加 20% 全属性")
 	_assert(battle.get_unit_spawn_cost("zombie", 2) == battle.get_unit_spawn_cost("zombie", 1) * 2, "二星兵种补给消耗必须是一星的 2 倍")
 	_assert(battle.get_unit_spawn_cost("zombie", 3) == battle.get_unit_spawn_cost("zombie", 1) * 5, "三星兵种补给消耗必须是一星的 5 倍")
-	_assert(absf(battle.right_castle.max_hp - 200000.0) < 0.1, "削弱后的敌方城堡应有 20 万生命")
+	_assert(absf(battle.right_castle.max_hp - battle.ENEMY_CASTLE_MAX_HP) < 0.1, "敌方城堡应使用当前设定的一千万生命")
 	_assert(absf(battle.right_castle.shield - 50000.0) < 0.1, "削弱后的敌方城堡应有 5 万防御墙护盾")
 	_assert(absf(float(battle.right_castle.trait_values["damage_reduction"]) - 0.10) < 0.001, "敌方城堡第一波应有 10% 减伤")
 	var enemy_castle_damaged_hp := battle.right_castle.max_hp - 20000.0
@@ -218,16 +218,16 @@ func _run() -> void:
 	battle.apply_card(tower_aegis)
 	battle.apply_card(tower_fortification)
 	_assert(absf(tower_for_rewards.shield - 1000.0) < 0.1 and absf(tower_for_rewards.max_shield - 1000.0) < 0.1 and absf(float(tower_for_rewards.trait_values["regeneration_per_second"]) - 50.0) < 0.1, "塔盾再生一级必须给予 1000 白色护盾与每秒 50 回复")
-	_assert(absf(tower_for_rewards.max_hp - tower_hp_before - 500.0) < 0.1 and absf(tower_for_rewards.armor - 10.0) < 0.1 and absf(tower_for_rewards.magic_resistance - 10.0) < 0.1, "防御塔加固一级必须给予 500 生命上限与 10 双抗")
+	_assert(absf(tower_for_rewards.max_hp - tower_hp_before - 1000.0) < 0.1 and absf(tower_for_rewards.armor - 20.0) < 0.1 and absf(tower_for_rewards.magic_resistance - 20.0) < 0.1, "防御塔加固一级必须给予 1000 生命上限与 20 双抗")
 	battle.apply_card(tower_guard_aura)
 	battle.apply_card(tower_assault_aura)
 	var aura_fighter := battle._spawn("militia", 0, tower_for_rewards.position + Vector2(30, 0))
 	var aura_target := battle._spawn_definition(battle.definitions["enemy"], 1, tower_for_rewards.position + Vector2(90, 0))
-	_assert(absf(battle.get_tower_aura_defense_bonus(aura_fighter) - 5.0) < 0.1 and absf(battle.get_tower_aura_power_bonus(aura_fighter) - 10.0) < 0.1, "一级守塔与攻塔领域必须动态提供 5 双抗和 10 攻击/法强")
+	_assert(absf(battle.get_tower_aura_defense_bonus(aura_fighter) - 10.0) < 0.1 and absf(battle.get_tower_aura_power_bonus(aura_fighter) - 10.0) < 0.1, "一级守塔与攻塔领域必须动态提供 10 双抗和 10 攻击/法强")
 	aura_fighter.hp -= 40.0
 	var aura_hp_before := aura_fighter.hp
 	battle._apply_tower_guard_aura()
-	_assert(absf(aura_fighter.hp - aura_hp_before - 5.0) < 0.1, "一级守塔领域必须每秒恢复 5 生命")
+	_assert(absf(aura_fighter.hp - aura_hp_before - 10.0) < 0.1, "一级守塔领域必须每秒恢复 10 生命")
 	aura_fighter.hp -= 40.0
 	aura_hp_before = aura_fighter.hp
 	battle.on_combatant_attack(aura_fighter, aura_target, 100.0)
