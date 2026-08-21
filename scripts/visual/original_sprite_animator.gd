@@ -1,0 +1,173 @@
+class_name OriginalSpriteAnimator
+extends Node2D
+
+var _texture: Texture2D
+var _animations: Dictionary = {}
+var _part_sprites: Array[Sprite2D] = []
+var _parts: Array = []
+var _animation_name := ""
+var _elapsed := 0.0
+var _duration := 0.6
+var _loop := true
+var _visual_scale := 1.0
+var _faces_right := false
+var _hidden_parts: Dictionary = {}
+var _flipped_parts_x: Dictionary = {}
+var _flipped_parts_y: Dictionary = {}
+var _part_offset_overrides: Dictionary = {}
+var _additive_material: CanvasItemMaterial
+var _all_additive := false
+
+
+func setup(texture_path: String, metadata_path: String, visual_scale: float = 1.0, initial_animation: String = "stand", additive_blend: bool = false) -> bool:
+	if not ResourceLoader.exists(texture_path) or not FileAccess.file_exists(metadata_path):
+		return false
+	_texture = load(texture_path)
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(metadata_path))
+	if parsed is not Dictionary or not parsed.has("animations"):
+		return false
+	for animation in parsed["animations"]:
+		_animations[str(animation.get("name", ""))] = animation
+	_visual_scale = visual_scale
+	if additive_blend:
+		_all_additive = true
+		_ensure_additive_material()
+	_apply_facing_scale()
+	if play(initial_animation, true):
+		return true
+	for fallback in ["stand", "stand1", "stand1_0"]:
+		if play(fallback, true):
+			return true
+	if not _animations.is_empty():
+		return play(str(_animations.keys()[0]), true)
+	return false
+
+
+func set_facing_right(value: bool) -> void:
+	_faces_right = value
+	_apply_facing_scale()
+
+
+func set_hidden_parts(part_names: Array) -> void:
+	_hidden_parts.clear()
+	for part_name in part_names:
+		_hidden_parts[str(part_name)] = true
+	_update_parts()
+
+
+func set_flipped_parts_y(part_names: Array) -> void:
+	_flipped_parts_y.clear()
+	for part_name in part_names:
+		_flipped_parts_y[str(part_name)] = true
+	_update_parts()
+
+
+func set_flipped_parts_x(part_names: Array) -> void:
+	_flipped_parts_x.clear()
+	for part_name in part_names:
+		_flipped_parts_x[str(part_name)] = true
+	_update_parts()
+
+
+func set_part_offset_overrides(overrides: Dictionary) -> void:
+	_part_offset_overrides = overrides.duplicate(true)
+	_update_parts()
+
+
+func _ensure_additive_material() -> void:
+	if _additive_material == null:
+		_additive_material = CanvasItemMaterial.new()
+		_additive_material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+
+
+func _apply_facing_scale() -> void:
+	# Original combat atlases face left. Flip them only when the unit faces right.
+	scale = Vector2(-_visual_scale if _faces_right else _visual_scale, _visual_scale)
+
+
+func play(animation_name: String, restart := false, loop := true) -> bool:
+	if not _animations.has(animation_name):
+		return false
+	if animation_name == _animation_name and not restart:
+		return true
+	_animation_name = animation_name
+	_elapsed = 0.0
+	_loop = loop
+	var animation: Dictionary = _animations[animation_name]
+	_duration = maxf(0.05, float(animation.get("speed_scale", 0.6)))
+	_parts = animation.get("parts", [])
+	_rebuild_parts()
+	_update_parts()
+	return true
+
+
+func _process(delta: float) -> void:
+	if _animation_name.is_empty():
+		return
+	_elapsed += delta
+	if _loop:
+		_elapsed = fmod(_elapsed, _duration)
+	else:
+		_elapsed = minf(_elapsed, _duration)
+	_update_parts()
+
+
+func _rebuild_parts() -> void:
+	for sprite in _part_sprites:
+		sprite.queue_free()
+	_part_sprites.clear()
+	for index in _parts.size():
+		var sprite := Sprite2D.new()
+		sprite.texture = _texture
+		sprite.region_enabled = true
+		sprite.centered = true
+		sprite.z_index = index
+		var part: Dictionary = _parts[index]
+		if _all_additive or int(part.get("origin_y", 0)) == 1:
+			_ensure_additive_material()
+			sprite.material = _additive_material
+		add_child(sprite)
+		_part_sprites.append(sprite)
+
+
+func _update_parts() -> void:
+	var time_ms := roundi(_elapsed * 1000.0)
+	for index in mini(_parts.size(), _part_sprites.size()):
+		var part: Dictionary = _parts[index]
+		var frames: Array = part.get("frames", [])
+		var sprite := _part_sprites[index]
+		if _hidden_parts.has(str(part.get("name", ""))):
+			sprite.visible = false
+			continue
+		if frames.is_empty():
+			sprite.visible = false
+			continue
+		var frame: Dictionary = frames[0]
+		for candidate in frames:
+			if int(candidate.get("time_ms", 0)) <= time_ms:
+				frame = candidate
+			else:
+				break
+		var region: Dictionary = frame.get("region", {})
+		var width := maxf(1.0, float(region.get("width", 1.0)))
+		var height := maxf(1.0, float(region.get("height", 1.0)))
+		sprite.region_rect = Rect2(float(region.get("x", 0.0)), float(region.get("y", 0.0)), width, height)
+		var offset: Dictionary = frame.get("offset", {})
+		# The two values historically labelled canvas_width/height by the
+		# importer are actually fixed-point anchor coordinates (1000 == 1.0).
+		var anchor_x := float(part.get("canvas_width", 500)) / 1000.0
+		var anchor_y := float(part.get("canvas_height", 500)) / 1000.0
+		sprite.offset = Vector2((0.5 - anchor_x) * width, (anchor_y - 0.5) * height)
+		# Convert Cocos2d's upward-positive part coordinates to Godot without
+		# flipping the atlas pixels themselves.
+		sprite.position = Vector2(float(offset.get("x", 0.0)), -float(offset.get("y", 0.0)))
+		var position_override: Dictionary = _part_offset_overrides.get(str(part.get("name", "")), {})
+		sprite.position += Vector2(float(position_override.get("x", 0.0)), float(position_override.get("y", 0.0)))
+		sprite.rotation_degrees = -float(frame.get("rotation", 0.0))
+		sprite.z_index = int(part.get("origin_x", index))
+		var frame_scale: Dictionary = frame.get("scale", {})
+		var part_scale_x := -1.0 if _flipped_parts_x.has(str(part.get("name", ""))) else 1.0
+		var part_scale_y := -1.0 if _flipped_parts_y.has(str(part.get("name", ""))) else 1.0
+		sprite.scale = Vector2(float(frame_scale.get("x", 1.0)) * part_scale_x, float(frame_scale.get("y", 1.0)) * part_scale_y)
+		sprite.modulate.a = clampf(float(frame.get("alpha", 255)) / 255.0, 0.0, 1.0)
+		sprite.visible = true

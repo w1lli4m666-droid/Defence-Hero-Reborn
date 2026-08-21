@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "heroes": [
+    {
+      "id": "dark_paladin", "kind": "hero", "name": "黑暗圣骑士", "faction": "undead",
+      "hp": 520.0, "damage": 38.0, "range": 70.0, "interval": 0.85, "speed": 105.0,
+      "respawn_seconds": 30.0, "population": 0,
+      "sprite": "res://assets_local/original/assets/hero/darkpaladin1st.png",
+      "sprite_data": "res://assets_local/original/assets/hero/darkpaladin1st.sprite.json",
+      "selection_sprite": "res://assets_local/original/assets/title/title_darkpaladin.png",
+      "selection_sprite_data": "res://assets_local/original/assets/title/title_darkpaladin.sprite.json",
+      "selection_visual_scale": 0.8,
+      "hidden_parts": ["parts30", "parts31", "parts33", "parts34", "parts35", "parts68", "parts69", "parts70", "parts71", "parts72"],
+      "attack_sound": "hammer",
+      "unit_roster": ["zombie", "bugfiend", "skeleton"],
+      "skills": ["unholy_hammer", "strong_wall", "mass_teleport", "life_barrier", "fear_whirlwind", "unholy_rage", "vampiric_aura", "dark_armor", "damage_reflection", "quick_hammer"]
+    },
+    {
+      "id": "holy_archer", "kind": "hero", "name": "神圣弓手", "faction": "alliance",
+      "hp": 420.0, "damage": 34.0, "range": 185.0, "interval": 0.8, "speed": 112.0,
+      "respawn_seconds": 30.0, "population": 0,
+      "sprite": "res://assets_local/original/assets/hero/holyarcher.png",
+      "sprite_data": "res://assets_local/original/assets/hero/holyarcher.sprite.json",
+      "selection_sprite": "res://assets_local/original/assets/title/title_holyarcher.png",
+      "selection_sprite_data": "res://assets_local/original/assets/title/title_holyarcher.sprite.json",
+      "selection_visual_scale": 0.8,
+      "projectile": "holy_arrow",
+      "flipped_parts_y": ["parts101"],
+      "part_offset_overrides": {"parts23":{"x":0,"y":-6}},
+      "unit_roster": ["militia", "archer", "slasher"],
+      "skills": ["side_step", "mana_arrow", "holy_rain", "tree_of_life", "snapshot", "multi_arrow", "archery_training", "special_arrow", "explosive_arrow", "eagle_eye"]
+    }
+  ]
+}

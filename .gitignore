@@ -1,0 +1,11 @@
+.godot/
+build/
+artifacts/
+assets_local/
+*.log
+*.apk
+*.idsig
+tests/*_snapshot.png
+tests/*.png.import
+tests/*.gd.uid
+docs/**/*.import

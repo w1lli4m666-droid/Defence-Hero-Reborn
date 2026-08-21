@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "settings": {
+    "population_cap": 25
+  },
+  "heroes": {
+    "dark_paladin": {
+      "hp": 600.0,
+      "respawn_seconds": 25.0
+    }
+  },
+  "units": {
+    "militia": {
+      "damage": 24.0,
+      "supply_cost": 18
+    },
+    "mod_spearman": {
+      "kind": "soldier",
+      "name": "MOD 长矛兵",
+      "faction": "alliance",
+      "hp": 180.0,
+      "damage": 22.0,
+      "range": 65.0,
+      "interval": 1.1,
+      "speed": 36.0,
+      "supply_cost": 28,
+      "population": 1
+    }
+  },
+  "skills": {},
+  "meta_cards": {},
+  "projectiles": {
+    "arrow": {
+      "speed": 820.0,
+      "arc_height": 16.0
+    }
+  },
+  "effects": {},
+  "sounds": {}
+}
