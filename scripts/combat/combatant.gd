@@ -49,6 +49,8 @@ var shield := 0.0
 var max_shield := 0.0
 var bleed_dps := 0.0
 var bleed_time := 0.0
+var bleed_max_hp_ratio := 0.0
+var invulnerable_remaining := 0.0
 var stun_time := 0.0
 var move_slow_time := 0.0
 var move_slow_multiplier := 1.0
@@ -118,12 +120,14 @@ func setup(definition: Dictionary, battle_ref, team_id: int, spawn_position: Vec
 	if (team == 0 or battle.network_mode) and kind not in ["castle", "tower", "barracks"]:
 		var team_state: Dictionary = battle.get_team_run_state(team)
 		var hp_mult: float = battle.get_hp_multiplier(self)
-		max_hp *= hp_mult
 		if kind != "hero":
+			max_hp *= hp_mult
 			max_hp += float(team_state.get("unit_flat_hp_bonus", 0.0))
 			armor += float(team_state.get("unit_armor_bonus", 0.0))
 			magic_resistance += float(team_state.get("unit_magic_resistance_bonus", 0.0))
-		add_shield(float(team_state.get("spawn_shield", 0.0)))
+			add_shield(float(team_state.get("spawn_shield", 0.0)))
+		else:
+			max_hp = (max_hp + float(team_state.get("hero_flat_hp_bonus", 0.0))) * hp_mult
 	hp = max_hp
 
 	_label = Label.new()
@@ -173,6 +177,7 @@ func _process(delta: float) -> void:
 		return
 
 	spawn_protection_remaining = maxf(0.0, spawn_protection_remaining - delta)
+	invulnerable_remaining = maxf(0.0, invulnerable_remaining - delta)
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	if grievous_wounds_remaining > 0.0:
 		grievous_wounds_remaining = maxf(0.0, grievous_wounds_remaining - delta)
@@ -208,7 +213,7 @@ func _process(delta: float) -> void:
 				battle.summon_from_unit(self, str(trait_value("summon_id", "manaelemental")))
 	if bleed_time > 0.0:
 		bleed_time -= delta
-		take_damage(bleed_dps * delta, null)
+		take_damage((bleed_dps + max_hp * bleed_max_hp_ratio) * delta, null)
 		if dead:
 			return
 	if stun_time > 0.0:
@@ -266,7 +271,7 @@ func _process(delta: float) -> void:
 		_play_animation("stand")
 		return
 
-	var distance := absf(target.position.x - position.x)
+	var distance: float = battle.get_combat_distance(self, target)
 	if has_trait("first_contact_charge") and first_contact_ready and distance <= float(trait_value("charge_trigger_range", 175.0)) and distance > attack_range:
 		var charge_direction := signf(target.position.x - position.x)
 		_face_direction(charge_direction)
@@ -339,8 +344,9 @@ func _release_pending_attack() -> void:
 
 	if team == 0 or battle.network_mode:
 		var bleed_value := float(team_state.get("bleed_dps", 0.0))
-		if bleed_value > 0.0:
-			target.apply_bleed(bleed_value, 3.0)
+		var bleed_ratio := float(team_state.get("bleed_max_hp_ratio", 0.0))
+		if bleed_value > 0.0 or bleed_ratio > 0.0:
+			target.apply_bleed(bleed_value, 3.0, bleed_ratio)
 
 		var mark_power := int(team_state.get("rune_mark", 0))
 		if mark_power > 0:
@@ -353,7 +359,7 @@ func _release_pending_attack() -> void:
 
 
 func take_damage(amount: float, killer, damage_type_override: String = "") -> void:
-	if dead or amount <= 0.0 or spawn_protection_remaining > 0.0:
+	if dead or amount <= 0.0 or spawn_protection_remaining > 0.0 or invulnerable_remaining > 0.0:
 		return
 	if killer is Combatant and is_instance_valid(killer) and killer.kind == "hero" and killer.team != team:
 		hero_participation_teams[killer.team] = true
@@ -362,6 +368,8 @@ func take_damage(amount: float, killer, damage_type_override: String = "") -> vo
 		if wound_ratio > 0.0:
 			apply_grievous_wounds(wound_ratio, 4.0)
 	var adjusted_amount := amount * float(battle.get_damage_taken_multiplier(self))
+	if killer is Combatant and is_instance_valid(killer) and battle.is_ranged_attacker(killer):
+		adjusted_amount *= 1.0 - battle.get_ranged_damage_reduction(team)
 	var incoming_type := damage_type_override
 	if incoming_type.is_empty() and killer is Combatant and is_instance_valid(killer):
 		incoming_type = killer.damage_type
@@ -412,12 +420,13 @@ func add_shield(amount: float) -> void:
 	queue_redraw()
 
 
-func apply_bleed(dps: float, duration: float) -> void:
+func apply_bleed(dps: float, duration: float, max_hp_ratio: float = 0.0) -> void:
 	if has_trait("status_immune"):
 		return
 	if battle.roll_status_immunity(self):
 		return
 	bleed_dps = maxf(bleed_dps, dps)
+	bleed_max_hp_ratio = maxf(bleed_max_hp_ratio, max_hp_ratio)
 	bleed_time = maxf(bleed_time, duration)
 
 
@@ -532,6 +541,8 @@ func _die(killer) -> void:
 
 
 func _draw() -> void:
+	if invulnerable_remaining > 0.0:
+		draw_arc(Vector2(0, -32), 46.0 if kind == "castle" else 31.0, 0.0, TAU, 48, Color(1.0, 0.86, 0.32, 0.95), 5.0)
 	if grievous_wounds_remaining > 0.0:
 		var wound_y := -174.0 if kind in ["castle", "tower"] else -104.0 if kind == "boss" else -70.0
 		var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.009) * 0.08

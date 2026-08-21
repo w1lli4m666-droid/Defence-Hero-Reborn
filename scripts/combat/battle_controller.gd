@@ -21,11 +21,14 @@ const ContentDatabaseScript = preload("res://scripts/data/content_database.gd")
 const CombatVisualEffectScript = preload("res://scripts/visual/combat_visual_effect.gd")
 const WORLD_WIDTH := 2400.0
 const VIEW_WIDTH := 1280.0
-const CAMERA_ZOOM := 1.16
+const CAMERA_ZOOM_DEFAULT := 1.42
+const CAMERA_ZOOM_MIN := 1.0
+const CAMERA_ZOOM_MAX := 2.25
+const CAMERA_ZOOM_STEP := 0.12
 const ROAD_TOP := 270.0
 const ROAD_BOTTOM := 565.0
 const MOVE_RIPPLE_DURATION := 0.42
-const ENEMY_CASTLE_MAX_HP := 200000.0
+const ENEMY_CASTLE_MAX_HP := 10000000.0
 const ENEMY_CASTLE_WALL_SHIELD := 50000.0
 const ENEMY_CASTLE_BASE_DAMAGE_REDUCTION := 0.10
 const ENEMY_CASTLE_DAMAGE_REDUCTION_PER_WAVE := 0.05
@@ -35,6 +38,8 @@ const ENEMY_CASTLE_MAX_HEAL_PER_SECOND := 5000.0
 const BARRACKS_MAX_HP := 500.0
 const BARRACKS_WAVE_INTERVAL := 15.0
 const BARRACKS_RESTORE_SECONDS := 60.0
+const CASTLE_WALL_RESTORE_SECONDS := 30.0
+const CASTLE_WALL_BASE_HP := 1200.0
 const TOWER_MAX_HP := 3000.0
 const TOWER_ATTACK_DAMAGE := 190.0
 const TOWER_ATTACK_INTERVAL := 2.0
@@ -71,6 +76,8 @@ var left_castle: Combatant
 var right_castle: Combatant
 var left_barracks: Combatant
 var right_barracks: Combatant
+var left_castle_wall: Combatant
+var right_castle_wall: Combatant
 var left_towers: Array[Combatant] = []
 var right_towers: Array[Combatant] = []
 var hero: Combatant
@@ -84,6 +91,8 @@ var enemy_spawn_timer := 5.0
 var barracks_wave_remaining := BARRACKS_WAVE_INTERVAL
 var left_barracks_restore_remaining := 0.0
 var right_barracks_restore_remaining := 0.0
+var left_castle_wall_restore_remaining := 0.0
+var right_castle_wall_restore_remaining := 0.0
 var boss_spawn_timer := FIRST_BOSS_WAVE_INTERVAL
 var enemy_wave := 1
 var boss_wave := 0
@@ -98,6 +107,7 @@ var population_reward_stage := 0
 var supply_reward_stage := 0
 var emergency_supply_stage := 0
 var hero_training_stage := 0
+var hero_vitality_stage := 0
 var multi_shot_stage := 0
 var hero_multishot_stage := 0
 var castle_wall_stage := 0
@@ -131,10 +141,14 @@ var hero_skill_ids: Array[String] = []
 var hero_unit_roster: Array[String] = []
 var unit_forge_levels: Dictionary = {}
 var skill_cooldowns: Dictionary = {}
+var hero_skill_stages: Dictionary = {}
 var unholy_rage_remaining := 0.0
 var _aura_timer := 1.0
 var _castle_aura_timer := 1.0
 var world_camera: Camera2D
+var camera_zoom := CAMERA_ZOOM_DEFAULT
+var _touch_points: Dictionary = {}
+var _pinch_last_distance := 0.0
 var _pointer_down := false
 var _pointer_started_on_road := false
 var _pointer_dragged := false
@@ -181,6 +195,7 @@ var run_state := {
 	"unit_magic_resistance_bonus": 0.0,
 	"hero_damage_mult": 1.0,
 	"hero_hp_mult": 1.0,
+	"hero_flat_hp_bonus": 0.0,
 	"ranged_damage_mult": 1.0,
 	"melee_damage_mult": 1.0,
 	"ranged_range_mult": 1.0,
@@ -194,11 +209,13 @@ var run_state := {
 	"score_mult": 1.0,
 	"crit_chance": 0.0,
 	"bleed_dps": 0.0,
+	"bleed_max_hp_ratio": 0.0,
 	"split_shot": 0,
 	"hero_multishot_chance": 0.0,
 	"rune_mark": 0,
 	"death_echo": 0.0,
 	"field_supply": 0.0,
+	"field_supply_ratio": 0.0,
 	"spawn_shield": 0.0,
 	"immortal_chance": 0.0,
 	"hero_aura_heal": 0.0,
@@ -215,6 +232,8 @@ var run_state := {
 	"area_attack_chance": 0.0,
 	"hero_range_bonus": 0.0,
 	"castle_heal_per_second": 0.0,
+	"castle_heal_max_hp_ratio": 0.0,
+	"ranged_damage_reduction": 0.0,
 	"kill_gold_ratio": 0.0,
 	"gem_drop_chance": 0.0,
 	"gem_double_chance": 0.0,
@@ -301,6 +320,7 @@ func configure_network_match(config: Dictionary, local_role: String, is_authorit
 	var local_hero_id := hero1_id if network_local_team == 1 else hero0_id
 	_configure_hero(local_hero_id)
 	hero_skill_ids.clear()
+	hero_skill_stages.clear()
 	skill_cooldowns.clear()
 	if is_authority:
 		left_castle = _spawn_definition(_castle_definition(0), 0, Vector2(92, 390))
@@ -322,7 +342,7 @@ func configure_network_match(config: Dictionary, local_role: String, is_authorit
 		right_barracks = null
 	_apply_network_local_resources()
 	if world_camera != null:
-		var visible_half_width := VIEW_WIDTH / CAMERA_ZOOM * 0.5
+		var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
 		world_camera.position.x = WORLD_WIDTH - visible_half_width if network_local_team == 1 else visible_half_width
 	_emit_stats()
 	queue_redraw()
@@ -363,6 +383,13 @@ func _apply_network_local_resources() -> void:
 	hero_unit_roster.clear()
 	for unit_id in network_team_rosters.get(network_local_team, []):
 		hero_unit_roster.append(str(unit_id))
+	var local_state: Dictionary = network_team_run_state.get(network_local_team, {})
+	for unlocked_id in local_state.get("unlocked_skills", []):
+		var skill_id := str(unlocked_id)
+		if skill_id not in hero_skill_ids:
+			hero_skill_ids.append(skill_id)
+			skill_cooldowns[skill_id] = 0.0
+		hero_skill_stages[skill_id] = int(local_state.get("skill_stage_%s" % skill_id, 1))
 
 
 func get_network_population(team_id: int) -> int:
@@ -449,6 +476,7 @@ func _process(delta: float) -> void:
 			_trigger_mobilization()
 	supply = minf(supply_cap, supply + supply_rate * delta)
 	_update_barracks(delta)
+	_update_castle_walls(delta)
 	enemy_spawn_timer -= delta
 	if enemy_spawn_timer <= 0.0:
 		for _spawn_index in ENEMY_CASTLE_SPAWN_MULTIPLIER:
@@ -495,6 +523,7 @@ func _process_network_authority(delta: float) -> void:
 				_trigger_network_mobilization(team_id)
 			network_team_mobilization_remaining[team_id] = team_mobilization_remaining
 	_update_barracks(delta)
+	_update_castle_walls(delta)
 	_stats_timer -= delta
 	if _stats_timer <= 0.0:
 		_stats_timer = 0.12
@@ -871,7 +900,7 @@ func _spawn_definition(definition: Dictionary, team_id: int, spawn_position: Vec
 	var team_state := get_team_run_state(team_id)
 	if (team_id == 0 or network_mode) and unit.kind == "hero":
 		unit.attack_range += float(team_state.get("hero_range_bonus", 0.0))
-	elif (team_id == 0 or network_mode) and unit.kind in ["archer", "wizard", "priest"]:
+	if (team_id == 0 or network_mode) and is_ranged_attacker(unit):
 		unit.attack_range *= float(team_state.get("ranged_range_mult", 1.0))
 	unit.died.connect(_on_combatant_died)
 	if team_id == 0:
@@ -910,6 +939,7 @@ func select_hero(hero_id: String) -> bool:
 	hero_move_marker_x = -1.0
 	move_ripple_remaining = 0.0
 	hero_skill_ids.clear()
+	hero_skill_stages.clear()
 	skill_cooldowns.clear()
 	_configure_hero(hero_id)
 	_replace_castles_for_selected_hero()
@@ -1038,6 +1068,8 @@ func _castle_definition(team_id: int) -> Dictionary:
 		return definition
 	if team_id == 1:
 		definition["hp"] = ENEMY_CASTLE_MAX_HP
+		definition["armor"] = ENEMY_TOWER_ARMOR_RESISTANCE * 2.0
+		definition["magic_resistance"] = ENEMY_TOWER_ARMOR_RESISTANCE * 2.0
 		definition["name"] = str(definition.get("name", GameLocalization.text("敌方城堡")))
 		definition["traits"] = ["armored", "knockback_resist", "stun_immune"]
 		definition["trait_values"] = {"damage_reduction": _get_enemy_castle_damage_reduction()}
@@ -1130,10 +1162,12 @@ func _spawn_lane_structures() -> void:
 		left_towers.append(_spawn_definition(_tower_definition(0), 0, Vector2(tower_x, 410)))
 	for tower_x in [WORLD_WIDTH - 560.0, WORLD_WIDTH - 900.0]:
 		right_towers.append(_spawn_definition(_tower_definition(1), 1, Vector2(tower_x, 410)))
+	if castle_wall_stage > 0:
+		left_castle_wall = _spawn_castle_wall(0)
 
 
 func _replace_lane_structures_for_selected_hero() -> void:
-	for structure in [left_barracks, right_barracks] + left_towers + right_towers:
+	for structure in [left_barracks, right_barracks, left_castle_wall, right_castle_wall] + left_towers + right_towers:
 		if is_instance_valid(structure):
 			allies.erase(structure)
 			enemies.erase(structure)
@@ -1142,7 +1176,38 @@ func _replace_lane_structures_for_selected_hero() -> void:
 			structure.queue_free()
 	left_barracks_restore_remaining = 0.0
 	right_barracks_restore_remaining = 0.0
+	left_castle_wall = null
+	right_castle_wall = null
 	_spawn_lane_structures()
+
+
+func _castle_wall_definition(team_id: int) -> Dictionary:
+	return {
+		"id": "castle_wall_%d" % team_id, "kind": "wall", "name": GameLocalization.text("城堡防御墙"),
+		"hp": CASTLE_WALL_BASE_HP + maxf(0.0, float(castle_wall_stage - 1) * 250.0),
+		"damage": 0.0, "armor": 20.0, "magic_resistance": 20.0, "range": 0.0,
+		"interval": 10.0, "speed": 0.0, "score": 0, "population": 0, "can_move": false,
+		"sprite": "res://assets_local/original/assets/obj/Manabarrier.png",
+		"sprite_data": "res://assets_local/original/assets/obj/Manabarrier.sprite.json",
+		"visual_scale": 0.86, "visual_offset_y": 34.0,
+		"traits": ["knockback_resist", "stun_immune"], "trait_values": {}
+	}
+
+
+func _spawn_castle_wall(team_id: int) -> Combatant:
+	var x := 245.0 if team_id == 0 else WORLD_WIDTH - 245.0
+	return _spawn_definition(_castle_wall_definition(team_id), team_id, Vector2(x, 410))
+
+
+func _update_castle_walls(delta: float) -> void:
+	if left_castle_wall == null and left_castle_wall_restore_remaining > 0.0:
+		left_castle_wall_restore_remaining = maxf(0.0, left_castle_wall_restore_remaining - delta)
+		if left_castle_wall_restore_remaining <= 0.0:
+			left_castle_wall = _spawn_castle_wall(0)
+	if right_castle_wall == null and right_castle_wall_restore_remaining > 0.0:
+		right_castle_wall_restore_remaining = maxf(0.0, right_castle_wall_restore_remaining - delta)
+		if right_castle_wall_restore_remaining <= 0.0:
+			right_castle_wall = _spawn_castle_wall(1)
 
 
 func _update_barracks(delta: float) -> void:
@@ -1248,7 +1313,7 @@ func _replace_castles_for_selected_hero() -> void:
 
 
 func unlock_skill(skill_id: String) -> bool:
-	if skill_id not in hero_available_skill_ids:
+	if skill_id not in hero_available_skill_ids and skill_id != "strong_wall":
 		return false
 	var definition := content.get_skill(skill_id)
 	if str(definition.get("kind", "active")) != "active":
@@ -1372,7 +1437,23 @@ func get_unit_definition(unit_id: String) -> Dictionary:
 
 
 func get_skill_definition(skill_id: String) -> Dictionary:
-	return content.get_skill(skill_id)
+	return _get_runtime_skill(skill_id)
+
+
+func _get_runtime_skill(skill_id: String) -> Dictionary:
+	var skill := content.get_skill(skill_id).duplicate(true)
+	var stage := maxi(1, int(hero_skill_stages.get(skill_id, 1)))
+	match skill_id:
+		"unholy_hammer":
+			skill["cooldown"] = [10.0, 10.0, 7.0, 3.0][mini(stage, 3)]
+			skill["radius"] = 800.0
+		"life_barrier":
+			skill["cooldown"] = [10.0, 10.0, 7.0, 3.0][mini(stage, 3)]
+			skill["shield"] = [500.0, 500.0, 1000.0, 3000.0][mini(stage, 3)]
+		"strong_wall":
+			skill["cooldown"] = [15.0, 15.0, 10.0, 8.0][mini(stage, 3)]
+			skill["duration"] = [2.0, 2.0, 3.0, 4.0][mini(stage, 3)]
+	return skill
 
 
 func _begin_hero_skill_cast(skill: Dictionary) -> void:
@@ -1425,19 +1506,24 @@ func request_hero_skill(skill_id: String) -> bool:
 	if float(skill_cooldowns[skill_id]) > 0.0:
 		battle_message.emit(GameLocalization.text("技能尚在冷却：%.1f 秒") % float(skill_cooldowns[skill_id]))
 		return false
-	var skill := content.get_skill(skill_id)
+	var skill := _get_runtime_skill(skill_id)
 	var mechanic := str(skill.get("mechanic", ""))
-	if mechanic == "stun":
-		var target := find_target(hero)
-		if target == null or absf(target.position.x - hero.position.x) > 240.0:
+	if mechanic == "area_stun":
+		var targets: Array[Combatant] = []
+		var radius := float(skill.get("radius", 800.0))
+		for enemy in enemies.duplicate():
+			if is_instance_valid(enemy) and not enemy.dead and enemy.kind not in ["castle", "tower", "barracks", "wall"] and absf(enemy.position.x - hero.position.x) <= radius:
+				targets.append(enemy)
+		if targets.is_empty():
 			battle_message.emit(GameLocalization.text("邪恶之锤范围内没有敌人"))
 			return false
 		_begin_hero_skill_cast(skill)
-		target.take_damage(get_damage(hero) * 1.8, hero)
-		_schedule_cast_effect(skill, "unholy_hammer", target.position + Vector2(0, -36))
-		_schedule_cast_sound(skill, "hammer", target.position)
-		if is_instance_valid(target) and not target.dead:
-			target.apply_stun(float(skill.get("duration", 2.0)))
+		for target in targets:
+			target.take_damage(get_damage(hero) * 1.8, hero)
+			_schedule_cast_effect(skill, "unholy_hammer", target.position + Vector2(0, -36))
+			if is_instance_valid(target) and not target.dead:
+				target.apply_stun(float(skill.get("duration", 2.0)))
+		_schedule_cast_sound(skill, "hammer", hero.position)
 	elif mechanic == "area_fear":
 		var affected := 0
 		var radius := float(skill.get("radius", 125.0))
@@ -1459,9 +1545,9 @@ func request_hero_skill(skill_id: String) -> bool:
 		_begin_hero_skill_cast(skill)
 		unholy_rage_remaining = float(skill.get("duration", 8.0))
 		_schedule_cast_effect(skill, "unholy_rage", hero.position + Vector2(0, -38), hero)
-	elif mechanic == "castle_barrier":
+	elif mechanic == "castle_invulnerability":
 		_begin_hero_skill_cast(skill)
-		left_castle.add_shield(float(skill.get("shield", 600.0)))
+		left_castle.invulnerable_remaining = maxf(left_castle.invulnerable_remaining, float(skill.get("duration", 2.0)))
 		left_castle.queue_redraw()
 		_schedule_cast_effect(skill, "barrier", left_castle.position + Vector2(48, -82), left_castle)
 	elif mechanic == "mass_teleport":
@@ -1543,6 +1629,34 @@ func request_hero_skill(skill_id: String) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+		_set_camera_zoom(camera_zoom + direction * CAMERA_ZOOM_STEP, event.position)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMagnifyGesture:
+		_set_camera_zoom(camera_zoom * event.factor, event.position)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_touch_points[event.index] = event.position
+		else:
+			_touch_points.erase(event.index)
+		if _touch_points.size() < 2:
+			_pinch_last_distance = 0.0
+		return
+	if event is InputEventScreenDrag:
+		_touch_points[event.index] = event.position
+		if _touch_points.size() >= 2:
+			var points := _touch_points.values()
+			var distance := Vector2(points[0]).distance_to(Vector2(points[1]))
+			var center := (Vector2(points[0]) + Vector2(points[1])) * 0.5
+			if _pinch_last_distance > 0.0:
+				_set_camera_zoom(camera_zoom * distance / _pinch_last_distance, center)
+			_pinch_last_distance = distance
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_pointer_down = true
@@ -1568,14 +1682,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _pointer_travel >= 7.0:
 			_pointer_dragged = true
 		if _pointer_dragged:
-			var visible_half_width := VIEW_WIDTH / CAMERA_ZOOM * 0.5
-			world_camera.position.x = clampf(world_camera.position.x - event.relative.x / CAMERA_ZOOM, visible_half_width, WORLD_WIDTH - visible_half_width)
+			var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
+			world_camera.position.x = clampf(world_camera.position.x - event.relative.x / camera_zoom, visible_half_width, WORLD_WIDTH - visible_half_width)
 		get_viewport().set_input_as_handled()
 
 
 func _screen_to_world_x(screen_x: float) -> float:
-	var visible_half_width := VIEW_WIDTH / CAMERA_ZOOM * 0.5
-	return world_camera.position.x - visible_half_width + screen_x / CAMERA_ZOOM
+	var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
+	return world_camera.position.x - visible_half_width + screen_x / camera_zoom
+
+
+func _set_camera_zoom(new_zoom: float, focus_screen: Vector2) -> void:
+	if world_camera == null:
+		return
+	var before_x := _screen_to_world_x(focus_screen.x)
+	camera_zoom = clampf(new_zoom, CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX)
+	world_camera.zoom = Vector2(camera_zoom, camera_zoom)
+	var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
+	var desired_x := before_x - focus_screen.x / camera_zoom + visible_half_width
+	world_camera.position.x = clampf(desired_x, visible_half_width, WORLD_WIDTH - visible_half_width)
 
 
 func find_target(unit: Combatant) -> Combatant:
@@ -1621,11 +1746,17 @@ func _collision_radius(unit: Combatant) -> float:
 		return 42.0
 	if unit.kind == "barracks":
 		return 48.0
+	if unit.kind == "wall":
+		return 46.0
 	if unit.kind == "boss":
 		return 58.0
 	if unit.kind == "hero":
 		return 34.0
 	return 24.0
+
+
+func get_combat_distance(attacker: Combatant, target: Combatant) -> float:
+	return maxf(0.0, absf(target.position.x - attacker.position.x) - _collision_radius(attacker) - _collision_radius(target))
 
 
 func find_injured_ally(unit: Combatant, search_range: float) -> Combatant:
@@ -1658,11 +1789,14 @@ func get_damage(unit: Combatant) -> float:
 		elif _is_melee_attacker(unit):
 			multiplier *= float(team_state["melee_damage_mult"])
 	var aura_power := get_tower_aura_power_bonus(unit)
+	var rage_bonus := 0.0
+	if unit.team == 0 and unit.kind not in ["hero", "castle", "tower", "barracks", "wall"] and unholy_rage_remaining > 0.0 and _team_uses_undead(unit.team):
+		rage_bonus = float(content.get_skill("unholy_rage").get("damage_bonus", 300.0))
 	var result := unit.base_damage * multiplier
 	if unit.damage_type == "magic":
-		result *= 1.0 + maxf(0.0, unit.spell_power + aura_power) / 100.0
+		result *= 1.0 + maxf(0.0, unit.spell_power + aura_power + rage_bonus) / 100.0
 	else:
-		result += aura_power
+		result += aura_power + rage_bonus
 	if unit.has_trait("pack_bonus"):
 		var nearby_pack := 0
 		var friendly_units: Array[Combatant] = allies if unit.team == 0 else enemies
@@ -1670,8 +1804,6 @@ func get_damage(unit: Combatant) -> float:
 			if is_instance_valid(candidate) and not candidate.dead and candidate != unit and candidate.content_id == unit.content_id and absf(candidate.position.x - unit.position.x) <= float(unit.trait_value("pack_radius", 130.0)):
 				nearby_pack += 1
 		result *= 1.0 + minf(float(unit.trait_value("pack_max_bonus", 0.4)), nearby_pack * float(unit.trait_value("pack_bonus_each", 0.08)))
-	if unit.team == 0 and unit.kind != "hero" and unholy_rage_remaining > 0.0:
-		result += float(content.get_skill("unholy_rage").get("damage_bonus", 60.0))
 	return result
 
 
@@ -1679,6 +1811,18 @@ func _is_physical_ranged(unit: Combatant) -> bool:
 	if unit.kind == "hero":
 		return get_team_hero_id(unit.team) == "holy_archer"
 	return unit.kind == "archer" and unit.content_id != "banshee"
+
+
+func is_ranged_attacker(unit: Combatant) -> bool:
+	if unit == null:
+		return false
+	return not unit.projectile_id.is_empty() or unit.kind in ["archer", "wizard", "priest", "tower"] or (unit.kind == "hero" and get_team_hero_id(unit.team) == "holy_archer")
+
+
+func get_ranged_damage_reduction(team_id: int) -> float:
+	if not network_mode and team_id == 1:
+		return 0.90
+	return clampf(float(get_team_run_state(team_id).get("ranged_damage_reduction", 0.0)), 0.0, 0.90)
 
 
 func _is_melee_attacker(unit: Combatant) -> bool:
@@ -2089,11 +2233,12 @@ func _apply_network_hero_aura(team_id: int) -> void:
 
 func _apply_castle_healing_domain() -> void:
 	var amount := float(run_state.get("castle_heal_per_second", 0.0))
-	if amount > 0.0 and left_castle != null and is_instance_valid(left_castle) and not left_castle.dead:
-		left_castle.heal(amount * 0.5)
+	var max_hp_ratio := float(run_state.get("castle_heal_max_hp_ratio", 0.0))
+	if (amount > 0.0 or max_hp_ratio > 0.0) and left_castle != null and is_instance_valid(left_castle) and not left_castle.dead:
+		left_castle.heal(amount * 0.5 + left_castle.max_hp * max_hp_ratio)
 		for ally in allies:
 			if is_instance_valid(ally) and not ally.dead and ally != left_castle and absf(ally.position.x - left_castle.position.x) <= 285.0:
-				ally.heal(amount)
+				ally.heal(amount + ally.max_hp * max_hp_ratio)
 		spawn_effect("healing_domain", left_castle.position + Vector2(72, -35), left_castle)
 	if right_castle != null and is_instance_valid(right_castle) and not right_castle.dead:
 		var enemy_healing := _get_enemy_healing_per_second()
@@ -2150,6 +2295,11 @@ func apply_card(card: Dictionary) -> void:
 	for effect in card.get("effects", []):
 		var stat := str(effect.get("stat", ""))
 		var operation := str(effect.get("op", "add"))
+		if stat == "unlock_skill_stage":
+			var staged_skill_id := str(effect.get("skill_id", ""))
+			hero_skill_stages[staged_skill_id] = mini(3, int(hero_skill_stages.get(staged_skill_id, 0)) + 1)
+			unlock_skill(staged_skill_id)
+			continue
 		if stat == "unlock_skill":
 			unlock_skill(str(effect.get("skill_id", "")))
 			continue
@@ -2166,6 +2316,55 @@ func apply_card(card: Dictionary) -> void:
 			var hero_damage_bonus: float = hero_damage_bonuses[hero_training_stage]
 			run_state["hero_damage_mult"] = float(run_state["hero_damage_mult"]) + hero_damage_bonus
 			battle_message.emit(GameLocalization.text("英雄磨炼 %d/3：英雄伤害 +%d%%") % [hero_training_stage, roundi(hero_damage_bonus * 100.0)])
+			continue
+		if stat == "hero_vitality_stage_bonus":
+			hero_vitality_stage = mini(3, hero_vitality_stage + 1)
+			var flat_bonuses := [0.0, 1000.0, 1500.0, 3000.0]
+			var ratio_bonuses := [0.0, 0.25, 0.30, 0.50]
+			var flat_bonus: float = flat_bonuses[hero_vitality_stage]
+			var ratio_bonus: float = ratio_bonuses[hero_vitality_stage]
+			run_state["hero_flat_hp_bonus"] = float(run_state.get("hero_flat_hp_bonus", 0.0)) + flat_bonus
+			run_state["hero_hp_mult"] = float(run_state["hero_hp_mult"]) * (1.0 + ratio_bonus)
+			if is_instance_valid(hero):
+				var old_max := hero.max_hp
+				hero.max_hp = (hero.max_hp + flat_bonus) * (1.0 + ratio_bonus)
+				hero.hp += hero.max_hp - old_max
+				hero.queue_redraw()
+			continue
+		if stat == "quick_hammer_stage_bonus":
+			var stage := mini(3, int(run_state.get("quick_hammer_stage", 0)) + 1)
+			run_state["quick_hammer_stage"] = stage
+			run_state["hero_attack_speed_mult"] = [1.0, 2.0, 4.0, 6.0][stage]
+			continue
+		if stat == "archery_training_stage_bonus":
+			var stage := mini(3, int(run_state.get("archery_training_stage", 0)) + 1)
+			run_state["archery_training_stage"] = stage
+			run_state["hero_damage_mult"] = [1.0, 1.30, 1.60, 2.00][stage]
+			continue
+		if stat == "strong_shot_stage_bonus":
+			var stage := mini(3, int(run_state.get("strong_shot_stage", 0)) + 1)
+			run_state["strong_shot_stage"] = stage
+			run_state["strong_shot_chance"] = [0.0, 0.20, 0.40, 0.60][stage]
+			continue
+		if stat == "explosive_arrow_stage_bonus":
+			var stage := mini(3, int(run_state.get("explosive_arrow_stage", 0)) + 1)
+			run_state["explosive_arrow_stage"] = stage
+			run_state["area_attack_chance"] = [0.0, 0.30, 0.40, 0.60][stage]
+			continue
+		if stat == "eagle_eye_stage_bonus":
+			var old_stage := int(run_state.get("eagle_eye_stage", 0))
+			var stage := mini(3, old_stage + 1)
+			var targets := [0.0, 50.0, 100.0, 150.0]
+			var delta_range: float = targets[stage] - targets[old_stage]
+			run_state["eagle_eye_stage"] = stage
+			run_state["hero_range_bonus"] = float(run_state["hero_range_bonus"]) + delta_range
+			if is_instance_valid(hero):
+				hero.attack_range += delta_range
+			continue
+		if stat == "ranged_damage_reduction_stage_bonus":
+			var stage := mini(3, int(run_state.get("ranged_damage_reduction_stage", 0)) + 1)
+			run_state["ranged_damage_reduction_stage"] = stage
+			run_state["ranged_damage_reduction"] = [0.0, 0.50, 0.70, 0.90][stage]
 			continue
 		if stat == "hero_aura_max_hp_ratio_stage_bonus":
 			var old_aura_stage := int(run_state.get("hero_aura_stage", 0))
@@ -2256,20 +2455,22 @@ func apply_card(card: Dictionary) -> void:
 			battle_message.emit(GameLocalization.text("补给动员 %d/5：每秒补给 +%.1f") % [supply_reward_stage, supply_bonus])
 			continue
 		if stat == "castle_wall_stage_bonus":
-			castle_wall_stage += 1
+			castle_wall_stage = mini(5, castle_wall_stage + 1)
 			var wall_bonus := float(effect.get("final_value", value)) if castle_wall_stage >= 5 else value
-			if left_castle != null and is_instance_valid(left_castle):
-				left_castle.max_hp += wall_bonus
-				left_castle.hp += wall_bonus
-				left_castle.add_shield(wall_bonus * 0.5)
-				left_castle.queue_redraw()
-				spawn_effect("barrier", left_castle.position + Vector2(45, -80), left_castle)
+			if left_castle_wall == null or not is_instance_valid(left_castle_wall):
+				left_castle_wall_restore_remaining = 0.0
+				left_castle_wall = _spawn_castle_wall(0)
+			else:
+				left_castle_wall.max_hp += wall_bonus
+				left_castle_wall.hp += wall_bonus
+				left_castle_wall.queue_redraw()
+			spawn_effect("barrier", left_castle_wall.position + Vector2(0, -55), left_castle_wall)
 			battle_message.emit(GameLocalization.text("城堡防御墙 %d/5：耐久 +%d") % [castle_wall_stage, roundi(wall_bonus)])
 			continue
 		if stat == "healing_domain_stage_bonus":
 			healing_domain_stage += 1
 			var healing_bonus := float(effect.get("final_value", value)) if healing_domain_stage >= 5 else value
-			run_state["castle_heal_per_second"] = float(run_state["castle_heal_per_second"]) + healing_bonus
+			run_state["castle_heal_max_hp_ratio"] = float(run_state["castle_heal_max_hp_ratio"]) + healing_bonus
 			battle_message.emit(GameLocalization.text("回血领域 %d/5：领域治疗 +%.1f/秒") % [healing_domain_stage, healing_bonus])
 			continue
 		if stat == "kill_gold_stage_bonus":
@@ -2315,8 +2516,8 @@ func apply_card(card: Dictionary) -> void:
 			continue
 		if stat == "tower_fortification_stage_bonus":
 			tower_fortification_stage = mini(3, tower_fortification_stage + 1)
-			var hp_bonuses := [0.0, 500.0, 1000.0, 2000.0]
-			var defense_bonuses := [0.0, 10.0, 20.0, 50.0]
+			var hp_bonuses := [0.0, 1000.0, 2000.0, 4000.0]
+			var defense_bonuses := [0.0, 20.0, 40.0, 100.0]
 			var hp_bonus: float = hp_bonuses[tower_fortification_stage]
 			var defense_bonus: float = defense_bonuses[tower_fortification_stage]
 			tower_max_hp_bonus += hp_bonus
@@ -2333,8 +2534,8 @@ func apply_card(card: Dictionary) -> void:
 			continue
 		if stat == "tower_guard_aura_stage_bonus":
 			tower_guard_stage = mini(3, tower_guard_stage + 1)
-			var heal_bonuses := [0.0, 5.0, 10.0, 20.0]
-			var guard_bonuses := [0.0, 5.0, 10.0, 20.0]
+			var heal_bonuses := [0.0, 10.0, 20.0, 40.0]
+			var guard_bonuses := [0.0, 10.0, 20.0, 40.0]
 			tower_aura_heal_per_second += heal_bonuses[tower_guard_stage]
 			tower_aura_defense_bonus += guard_bonuses[tower_guard_stage]
 			battle_message.emit(GameLocalization.text("守塔领域 %d/3：领域内每秒回血 +%d，双抗 +%d") % [tower_guard_stage, roundi(heal_bonuses[tower_guard_stage]), roundi(guard_bonuses[tower_guard_stage])])
@@ -2366,7 +2567,7 @@ func apply_card(card: Dictionary) -> void:
 		if stat == "ranged_range_mult":
 			var range_growth := float(run_state[stat]) / maxf(0.01, float(old_value))
 			for ally in allies:
-				if is_instance_valid(ally) and not ally.dead and ally.kind in ["archer", "wizard", "priest"]:
+				if is_instance_valid(ally) and not ally.dead and is_ranged_attacker(ally):
 					ally.attack_range *= range_growth
 		if stat == "unit_flat_hp_bonus":
 			_apply_flat_unit_hp_delta(float(run_state[stat]) - float(old_value))
@@ -2394,7 +2595,20 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 		var stat := str(effect.get("stat", ""))
 		var operation := str(effect.get("op", "add"))
 		var value := float(effect.get("value", 0.0))
+		if stat == "unlock_skill_stage":
+			var staged_skill_id := str(effect.get("skill_id", ""))
+			state["skill_stage_%s" % staged_skill_id] = mini(3, int(state.get("skill_stage_%s" % staged_skill_id, 0)) + 1)
+			var unlocked: Array = state.get("unlocked_skills", []).duplicate()
+			if staged_skill_id not in unlocked:
+				unlocked.append(staged_skill_id)
+			state["unlocked_skills"] = unlocked
+			continue
 		if stat == "unlock_skill":
+			var unlocked_skill_id := str(effect.get("skill_id", ""))
+			var unlocked: Array = state.get("unlocked_skills", []).duplicate()
+			if unlocked_skill_id not in unlocked:
+				unlocked.append(unlocked_skill_id)
+			state["unlocked_skills"] = unlocked
 			continue
 		if stat == "grant_supply":
 			network_team_supply[team_id] = minf(float(network_team_supply_cap[team_id]), float(network_team_supply[team_id]) + value)
@@ -2416,6 +2630,41 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 		if stat.ends_with("_stage_bonus"):
 			stages[stat] = stage
 		match stat:
+			"hero_vitality_stage_bonus":
+				var vitality_stage := mini(stage, 3)
+				var flat_bonus: float = [0.0, 1000.0, 1500.0, 3000.0][vitality_stage]
+				var ratio_bonus: float = [0.0, 0.25, 0.30, 0.50][vitality_stage]
+				state["hero_flat_hp_bonus"] = float(state.get("hero_flat_hp_bonus", 0.0)) + flat_bonus
+				state["hero_hp_mult"] = float(state["hero_hp_mult"]) * (1.0 + ratio_bonus)
+				for unit in team_units:
+					if is_instance_valid(unit) and not unit.dead and unit.kind == "hero":
+						var old_max := unit.max_hp
+						unit.max_hp = (unit.max_hp + flat_bonus) * (1.0 + ratio_bonus)
+						unit.hp += unit.max_hp - old_max
+				continue
+			"quick_hammer_stage_bonus":
+				state["hero_attack_speed_mult"] = [1.0, 2.0, 4.0, 6.0][mini(stage, 3)]
+				continue
+			"archery_training_stage_bonus":
+				state["hero_damage_mult"] = [1.0, 1.30, 1.60, 2.00][mini(stage, 3)]
+				continue
+			"strong_shot_stage_bonus":
+				state["strong_shot_chance"] = [0.0, 0.20, 0.40, 0.60][mini(stage, 3)]
+				continue
+			"explosive_arrow_stage_bonus":
+				state["area_attack_chance"] = [0.0, 0.30, 0.40, 0.60][mini(stage, 3)]
+				continue
+			"eagle_eye_stage_bonus":
+				var new_range: float = [0.0, 50.0, 100.0, 150.0][mini(stage, 3)]
+				var old_range := float(state.get("hero_range_bonus", 0.0))
+				state["hero_range_bonus"] = new_range
+				var team_hero: Combatant = network_heroes.get(team_id)
+				if is_instance_valid(team_hero):
+					team_hero.attack_range += new_range - old_range
+				continue
+			"ranged_damage_reduction_stage_bonus":
+				state["ranged_damage_reduction"] = [0.0, 0.50, 0.70, 0.90][mini(stage, 3)]
+				continue
 			"hero_aura_max_hp_ratio_stage_bonus":
 				var aura_stage := mini(stage, 3)
 				state["hero_aura_stage"] = aura_stage
@@ -2479,14 +2728,18 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 				network_team_supply_rate[team_id] = float(network_team_supply_rate.get(team_id, 8.0)) + rate_bonus
 				continue
 			"castle_wall_stage_bonus":
-				var wall_bonus := float(effect.get("final_value", value)) if stage >= 5 else value
-				if is_instance_valid(team_castle):
-					team_castle.max_hp += wall_bonus
-					team_castle.hp += wall_bonus
-					team_castle.add_shield(wall_bonus * 0.5)
+				var team_wall: Combatant = left_castle_wall if team_id == 0 else right_castle_wall
+				if not is_instance_valid(team_wall):
+					team_wall = _spawn_castle_wall(team_id)
+					if team_id == 0: left_castle_wall = team_wall
+					else: right_castle_wall = team_wall
+				else:
+					var wall_bonus := float(effect.get("final_value", value)) if stage >= 5 else value
+					team_wall.max_hp += wall_bonus
+					team_wall.hp += wall_bonus
 				continue
 			"healing_domain_stage_bonus":
-				state["castle_heal_per_second"] = float(state.get("castle_heal_per_second", 0.0)) + (float(effect.get("final_value", value)) if stage >= 5 else value)
+				state["castle_heal_max_hp_ratio"] = float(state.get("castle_heal_max_hp_ratio", 0.0)) + (float(effect.get("final_value", value)) if stage >= 5 else value)
 				continue
 			"kill_gold_stage_bonus":
 				state["kill_gold_ratio"] = float(state.get("kill_gold_ratio", 0.0)) + (float(effect.get("final_value", value)) if stage >= 5 else value)
@@ -2515,8 +2768,8 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 						tower.trait_values["regeneration_per_second"] = float(tower.trait_values.get("regeneration_per_second", 0.0)) + regeneration_bonus
 				continue
 			"tower_fortification_stage_bonus":
-				var tower_hp_bonus: float = float([0.0, 500.0, 1000.0, 2000.0][mini(stage, 3)])
-				var defense_bonus: float = float([0.0, 10.0, 20.0, 50.0][mini(stage, 3)])
+				var tower_hp_bonus: float = float([0.0, 1000.0, 2000.0, 4000.0][mini(stage, 3)])
+				var defense_bonus: float = float([0.0, 20.0, 40.0, 100.0][mini(stage, 3)])
 				for tower in team_towers:
 					if is_instance_valid(tower) and not tower.dead:
 						tower.max_hp += tower_hp_bonus
@@ -2545,7 +2798,7 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 		if stat == "ranged_range_mult":
 			var range_growth := float(state[stat]) / maxf(0.01, float(old_value))
 			for unit in team_units:
-				if is_instance_valid(unit) and not unit.dead and unit.kind in ["archer", "wizard", "priest"]:
+				if is_instance_valid(unit) and not unit.dead and is_ranged_attacker(unit):
 					unit.attack_range *= range_growth
 		if stat == "unit_flat_hp_bonus":
 			var hp_delta := float(state[stat]) - float(old_value)
@@ -2608,6 +2861,14 @@ func _on_combatant_died(unit: Combatant, _killer) -> void:
 	enemies.erase(unit)
 	if unit.team == 0:
 		population_current = maxi(0, population_current - unit.population)
+	if unit == left_castle_wall:
+		left_castle_wall = null
+		left_castle_wall_restore_remaining = CASTLE_WALL_RESTORE_SECONDS
+		return
+	if unit == right_castle_wall:
+		right_castle_wall = null
+		right_castle_wall_restore_remaining = CASTLE_WALL_RESTORE_SECONDS
+		return
 	if unit.summoned:
 		return
 	if unit == left_castle:
@@ -2677,8 +2938,9 @@ func _on_combatant_died(unit: Combatant, _killer) -> void:
 		if hero_participated:
 			_check_kill_milestones(0, current_hero_kill_streak)
 		var heal_every_five := float(run_state["field_supply"])
-		if heal_every_five > 0.0 and kills % 5 == 0:
-			left_castle.heal(heal_every_five)
+		var heal_every_five_ratio := float(run_state.get("field_supply_ratio", 0.0))
+		if (heal_every_five > 0.0 or heal_every_five_ratio > 0.0) and kills % 5 == 0 and is_instance_valid(left_castle):
+			left_castle.heal(heal_every_five + left_castle.max_hp * heal_every_five_ratio)
 		if unit.kind == "boss":
 			active_bosses_in_wave = maxi(0, active_bosses_in_wave - 1)
 			if active_bosses_in_wave == 0:
@@ -2924,9 +3186,9 @@ func _setup_original_background() -> void:
 
 func _setup_camera() -> void:
 	world_camera = Camera2D.new()
-	var visible_half_width := VIEW_WIDTH / CAMERA_ZOOM * 0.5
+	var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
 	world_camera.position = Vector2(visible_half_width, 360)
-	world_camera.zoom = Vector2(CAMERA_ZOOM, CAMERA_ZOOM)
+	world_camera.zoom = Vector2(camera_zoom, camera_zoom)
 	world_camera.limit_left = 0
 	world_camera.limit_right = roundi(WORLD_WIDTH)
 	world_camera.limit_top = 0

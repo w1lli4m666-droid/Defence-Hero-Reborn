@@ -11,6 +11,8 @@ var title_label: Label
 var stats_row: HBoxContainer
 var unit_row: HBoxContainer
 var buff_row: HBoxContainer
+var unit_scroll: ScrollContainer
+var buff_scroll: ScrollContainer
 var confirm_button: Button
 var result_audio: AudioStreamPlayer
 
@@ -86,11 +88,11 @@ func _build_ui() -> void:
 	stats_row.add_theme_constant_override("separation", 16)
 	content.add_child(stats_row)
 	content.add_child(_section_title(GameLocalization.text("本局兵种")))
-	var unit_scroll := _card_scroll("BattleResultUnits")
+	unit_scroll = _card_scroll("BattleResultUnits")
 	unit_row = unit_scroll.get_child(0)
 	content.add_child(unit_scroll)
 	content.add_child(_section_title(GameLocalization.text("肉鸽增益")))
-	var buff_scroll := _card_scroll("BattleResultBuffs")
+	buff_scroll = _card_scroll("BattleResultBuffs")
 	buff_row = buff_scroll.get_child(0)
 	content.add_child(buff_scroll)
 	confirm_button = Button.new()
@@ -221,7 +223,20 @@ func _card_scroll(node_name: String) -> ScrollContainer:
 	bar.modulate.a = 0.0
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.custom_minimum_size.y = 0.0
+	scroll.set_meta("dragging", false)
+	scroll.gui_input.connect(_on_card_scroll_gui_input.bind(scroll))
 	return scroll
+
+
+func _on_card_scroll_gui_input(event: InputEvent, scroll: ScrollContainer) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		scroll.set_meta("dragging", event.pressed)
+	if event is InputEventMouseMotion and bool(scroll.get_meta("dragging", false)):
+		scroll.scroll_horizontal = maxi(0, scroll.scroll_horizontal - roundi(event.relative.x))
+		scroll.accept_event()
+	if event is InputEventScreenDrag:
+		scroll.scroll_horizontal = maxi(0, scroll.scroll_horizontal - roundi(event.relative.x))
+		scroll.accept_event()
 
 
 func _add_card_tile(parent: HBoxContainer, descriptor: Dictionary) -> void:

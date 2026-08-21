@@ -233,6 +233,7 @@ func _build_lobby_page() -> void:
 	hero_select.name = "LobbyHeroSelect"
 	hero_select.add_item(_tr("dark"), 0)
 	hero_select.add_item(_tr("archer"), 1)
+	_configure_touch_option_button(hero_select)
 	hero_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hero_select.item_selected.connect(func(index: int): lobby.set_local_hero("dark_paladin" if index == 0 else "holy_archer"))
 	local_controls.add_child(hero_select)
@@ -260,6 +261,7 @@ func _build_settings_page() -> void:
 	language_select.name = "LanguageSelect"
 	language_select.add_item(_tr("english"), 0)
 	language_select.add_item(_tr("chinese"), 1)
+	_configure_touch_option_button(language_select)
 	language_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	language_select.item_selected.connect(_on_language_selected)
 	language_row.add_child(language_select)
@@ -522,6 +524,17 @@ func _on_language_selected(index: int) -> void:
 	if selected_locale == locale:
 		return
 	language_changed.emit(selected_locale)
+
+
+func _configure_touch_option_button(button: OptionButton) -> void:
+	button.custom_minimum_size.y = 64.0
+	button.add_theme_font_size_override("font_size", 22)
+	var popup := button.get_popup()
+	popup.custom_minimum_size = Vector2(280, 132)
+	popup.add_theme_font_size_override("font_size", 24)
+	popup.add_theme_constant_override("v_separation", 18)
+	popup.add_theme_constant_override("item_start_padding", 22)
+	popup.add_theme_constant_override("item_end_padding", 22)
 
 
 func _tr(key: String) -> String:

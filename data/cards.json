@@ -30,7 +30,7 @@
       "name": "英雄磨炼",
       "art": "res://assets_local/original/assets/card/cardimg_expbook.png",
       "description": "三阶段强化：第一、二阶段英雄伤害各提高 50%，满级再提高 100%。",
-      "rarity": "common",
+      "rarity": "legendary",
       "roles": ["strengthen", "expand"],
       "tags": ["英雄", "伤害"],
       "max_stacks": 3,
@@ -41,13 +41,37 @@
       "id": "hero_vitality",
       "name": "英雄体魄",
       "art": "res://assets_local/original/assets/card/cardimg_largepotion.png",
-      "description": "英雄最大生命提高 25%，并立即获得对应生命。",
-      "rarity": "common",
+      "description": "三阶段强化英雄体魄：依次增加 1000/1500/3000 基础生命，再将最大生命提高 25%/30%/50%。",
+      "rarity": "rare",
       "roles": ["strengthen", "expand"],
       "tags": ["英雄", "生存"],
       "max_stacks": 3,
       "weight": 2.4,
-      "effects": [{"stat": "hero_hp_mult", "op": "add", "value": 0.25}]
+      "effects": [{"stat": "hero_vitality_stage_bonus", "value": 1}]
+    },
+    {
+      "id": "unlock_strong_wall",
+      "name": "强化城墙",
+      "art": "res://assets_local/original/assets/card/cardimg_largebarrier.png",
+      "description": "所有英雄均可获得的主动技能：城堡无敌 2/3/4 秒，冷却 15/10/8 秒。",
+      "rarity": "rare",
+      "roles": ["expand", "wildcard"],
+      "tags": ["英雄技能", "城堡", "防御"],
+      "max_stacks": 3,
+      "weight": 1.8,
+      "effects": [{"stat": "unlock_skill_stage", "skill_id": "strong_wall"}]
+    },
+    {
+      "id": "raise_shields",
+      "name": "举盾",
+      "art": "res://assets_local/original/assets/card/cardimg_protector.png",
+      "description": "我方单位、英雄及建筑受到的远程与远程范围伤害降低 50%/70%/90%。",
+      "rarity": "legendary",
+      "roles": ["strengthen", "expand"],
+      "tags": ["军团", "城堡", "防御", "远程"],
+      "max_stacks": 3,
+      "weight": 0.9,
+      "effects": [{"stat": "ranged_damage_reduction_stage_bonus", "value": 1}]
     },
     {
       "id": "recruitment_decree",
@@ -101,20 +125,20 @@
       "id": "blood_weapon",
       "name": "血刃协议",
       "art": "res://assets_local/original/assets/card/cardimg_furybuff.png",
-      "description": "友军攻击使敌人流血 3 秒，每秒受到 3 点伤害。重复选择会提高流血伤害。",
+      "description": "友军攻击使敌人流血 3 秒，每秒受到目标最大生命值 1%；每阶段再增加 1%。",
       "rarity": "rare",
       "roles": ["strengthen", "expand"],
       "tags": ["状态", "流血", "伤害"],
       "max_stacks": 3,
       "weight": 2.3,
-      "effects": [{"stat": "bleed_dps", "op": "add", "value": 3.0}]
+      "effects": [{"stat": "bleed_max_hp_ratio", "op": "add", "value": 0.01}]
     },
     {
       "id": "split_arrow",
       "name": "多重箭",
       "art": "res://assets_local/original/assets/card/cardimg_archerymaster.png",
       "description": "所有物理远程单位与精灵英雄获得额外攻击目标：前两级各 +1，满级额外 +2（最多额外攻击 4 个目标）。",
-      "rarity": "epic",
+      "rarity": "legendary",
       "roles": ["strengthen", "expand"],
       "tags": ["英雄", "军团", "远程物理", "多目标"],
       "max_stacks": 3,
@@ -185,13 +209,13 @@
       "id": "field_supply",
       "name": "战地补给",
       "art": "res://assets_local/original/assets/card/cardimg_bunch.png",
-      "description": "每击杀 5 个敌人，修复城堡 25 点生命。",
+      "description": "每击杀 5 个敌人，按城堡最大生命值恢复 2%；每阶段再增加 2%。",
       "rarity": "rare",
       "roles": ["wildcard"],
       "tags": ["生存", "经济"],
       "max_stacks": 3,
       "weight": 1.7,
-      "effects": [{"stat": "field_supply", "op": "add", "value": 25}]
+      "effects": [{"stat": "field_supply_ratio", "op": "add", "value": 0.02}]
     },
     {
       "id": "battle_instinct",
@@ -280,7 +304,7 @@
     {
       "id": "castle_defense_wall",
       "name": "城堡防御墙",
-      "description": "提高城堡耐久并补充屏障。第 1—4 阶段耐久 +250，第 5 阶段额外 +600。",
+      "description": "在城堡前方生成可抵挡攻击的防御墙；强化提高耐久，被摧毁后 30 秒自动复原。",
       "rarity": "rare",
       "roles": ["expand", "wildcard"],
       "tags": ["城堡", "防御", "屏障"],
@@ -292,14 +316,14 @@
     {
       "id": "castle_healing_domain",
       "name": "回血领域",
-      "description": "城堡附近友军持续回血。第 1—4 阶段每秒 +3，第 5 阶段额外 +8。",
+      "description": "城堡附近友军按最大生命值持续回血；前四阶段每秒 +0.5%，第五阶段额外 +1%。",
       "rarity": "rare",
       "roles": ["expand", "wildcard"],
       "tags": ["城堡", "治疗", "领域"],
       "max_stacks": 5,
       "weight": 1.9,
       "art": "res://assets_local/original/assets/card/cardimg_vampiricaura.png",
-      "effects": [{"stat": "healing_domain_stage_bonus", "value": 3.0, "final_value": 8.0}]
+      "effects": [{"stat": "healing_domain_stage_bonus", "value": 0.005, "final_value": 0.01}]
     },
     {
       "id": "kill_gold_bounty",
@@ -341,15 +365,14 @@
     {
       "id": "range_calibration",
       "name": "远程校准",
-      "description": "火炮、女妖及其他远程单位的攻击与治疗射程提高 12%。",
+      "description": "所有远程兵种与英雄的攻击、治疗射程提高 24%。",
       "rarity": "rare",
       "roles": ["strengthen", "expand"],
       "tags": ["远程", "射程"],
       "max_stacks": 4,
       "weight": 2.2,
-      "requires_any_kinds": ["archer", "wizard", "priest"],
       "art": "res://assets_local/original/assets/card/cardimg_eagleeye.png",
-      "effects": [{"stat": "ranged_range_mult", "op": "add", "value": 0.12}]
+      "effects": [{"stat": "ranged_range_mult", "op": "add", "value": 0.24}]
     },
     {
       "id": "blast_expansion",
@@ -418,7 +441,7 @@
     {
       "id": "tower_fortification",
       "name": "防御塔加固",
-      "description": "强化我方现存防御塔。三阶段分别额外获得 500/1000/2000 生命上限与 10/20/50 护甲、魔抗。",
+      "description": "强化我方现存防御塔。三阶段分别额外获得 1000/2000/4000 生命上限与 20/40/100 护甲、魔抗。",
       "rarity": "rare",
       "roles": ["strengthen", "expand"],
       "tags": ["防御塔", "生命", "双抗"],
@@ -430,7 +453,7 @@
     {
       "id": "tower_guard_aura",
       "name": "守塔领域",
-      "description": "防御塔周围的小范围友军获得恢复与双抗。三阶段分别额外获得每秒 5/10/20 生命回复和 5/10/20 护甲、魔抗。",
+      "description": "防御塔周围的小范围友军获得恢复与双抗。三阶段分别额外获得每秒 10/20/40 生命回复和 10/20/40 护甲、魔抗。",
       "rarity": "rare",
       "roles": ["strengthen", "expand"],
       "tags": ["防御塔", "领域", "恢复", "双抗"],
