@@ -86,7 +86,10 @@ func _run() -> void:
 	outside_press.position = Vector2(1000, 300)
 	main_scene._input(outside_press)
 	_assert(not main_scene.buff_detail_panel.visible, "Clicking outside the buff row should hide its description")
-	_assert(main_scene.market_button != null and main_scene.market_button.position.x > 1100.0 and main_scene.market_button.text.is_empty(), "Only the black-market icon should remain to the left of the top-right gear")
+	_assert(main_scene.market_button != null and main_scene.market_button.position.x > 1100.0 and main_scene.market_button.text.is_empty() and main_scene.market_button.icon.resource_path.ends_with("shopico_buy.png"), "The shop icon should appear to the left of the top-right gear")
+	for unit_button_value in main_scene.unit_buttons.values():
+		var unit_button := unit_button_value as Button
+		_assert(unit_button.custom_minimum_size.y >= 80.0 and unit_button.has_meta("name_label") and unit_button.has_meta("star_label") and unit_button.has_meta("cost_label"), "Bottom unit cards should use the taller three-line mobile layout")
 	var mobilization_card: Dictionary
 	for card_value in main_scene.rewards.cards:
 		if str(card_value.get("id", "")) == "grand_mobilization":
@@ -114,6 +117,8 @@ func _run() -> void:
 
 	main_scene._open_settings()
 	_assert(paused and main_scene.settings_backdrop.visible, "Gear settings popup should pause the game")
+	var battle_settings_close := main_scene.settings_backdrop.find_child("SettingsCloseButton", true, false) as Button
+	_assert(battle_settings_close != null and battle_settings_close.text.is_empty() and battle_settings_close.icon.resource_path.ends_with("skillup_cancel.png"), "Battle settings should use the original APK close artwork")
 	main_scene.bgm_volume_slider.value = 40.0
 	main_scene.sfx_volume_slider.value = 55.0
 	_assert(absf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("BGM")) - linear_to_db(0.4)) < 0.1, "BGM slider should update the BGM audio bus")
@@ -123,16 +128,25 @@ func _run() -> void:
 
 	main_scene.meta_overlay.open("shop")
 	await process_frame
+	var market_close := main_scene.meta_overlay.find_child("MarketCloseButton", true, false) as Button
+	_assert(market_close != null and market_close.text.is_empty() and market_close.icon.resource_path.ends_with("skillup_cancel.png"), "Market should use the original APK close artwork")
 	var content_box: VBoxContainer = main_scene.meta_overlay.content_box
 	var shop_scroll: ScrollContainer = content_box.get_parent()
-	var shop_grid: GridContainer = content_box.get_child(1)
+	var shop_grid: GridContainer = content_box.get_child(0)
 	_assert(shop_grid.get_child_count() == 8, "Shop should render two rows of four products")
-	var viewport_bottom := shop_scroll.get_global_rect().end.y
-	for index in range(4, 8):
-		var tile: PanelContainer = shop_grid.get_child(index)
-		var tile_box: VBoxContainer = tile.get_child(0)
-		var buy_button: Button = tile_box.get_child(tile_box.get_child_count() - 1)
-		_assert(buy_button.get_global_rect().end.y <= viewport_bottom + 1.0, "Second-row shop buy buttons must remain in the visible viewport")
+	var tabs: HBoxContainer = main_scene.meta_overlay.tab_buttons
+	_assert(tabs.get_child_count() == 3 and tabs.get_children().all(func(button): return button is Button and not button.text.is_empty() and button.custom_minimum_size.y >= 60.0), "Market tabs should show icon-and-text labels with a larger touch height")
+	var market_refresh_button: Button = main_scene.meta_overlay.market_refresh_button
+	_assert(market_refresh_button.text.is_empty() and market_refresh_button.icon.resource_path.ends_with("ui_refresh.svg") and market_refresh_button.custom_minimum_size.y == 60.0, "Market refresh should be an icon-only SVG aligned to the tab height")
+	_assert(absf(market_refresh_button.global_position.y - (tabs.get_child(0) as Button).global_position.y) < 1.0, "Market refresh should share the same vertical row as the tabs")
+	var shop_content_count := content_box.get_child_count()
+	main_scene.meta_overlay._show_purchase_toast({}, "Merged into ★★")
+	_assert(main_scene.meta_overlay.purchase_toast.visible and content_box.get_child_count() == shop_content_count, "Purchase and star-merge messages should float without occupying card layout space")
+	await create_timer(1.05, true, false, true).timeout
+	_assert(not main_scene.meta_overlay.purchase_toast.visible, "Purchase and star-merge messages should disappear after one second")
+	for tile_value in shop_grid.get_children():
+		var tile := tile_value as PanelContainer
+		_assert(tile.find_child("CardClickTarget", false, false) is Button and tile.find_children("*", "Button", true, false).size() == 1, "Clicking anywhere on a shop card should purchase it without a separate bottom button")
 
 	for reward_id in ["reinforced_armor", "martial_drill", "battle_rhythm", "ranger_doctrine", "rune_weapon", "death_echo", "spawn_barrier", "field_supply"]:
 		main_scene.rewards.owned[reward_id] = 1
@@ -153,14 +167,24 @@ func _run() -> void:
 	ranger_panel.queue_free()
 	main_scene.meta_overlay.open("forge")
 	await process_frame
+	_assert(not main_scene.meta_overlay.market_refresh_button.visible, "Forge should hide the shop and black-market refresh icon")
 	var forge_grid: GridContainer = main_scene.meta_overlay.content_box.get_child(0)
 	_assert(forge_grid.get_child_count() >= 8, "Forge should render at least two rows from obtained cards")
-	for index in range(4, 8):
-		var forge_tile: PanelContainer = forge_grid.get_child(index)
-		var forge_box: VBoxContainer = forge_tile.get_child(0)
-		var forge_button: Button = forge_box.get_child(forge_box.get_child_count() - 1)
-		_assert(forge_button.get_rect().end.y <= forge_tile.get_rect().end.y + 1.0, "Forge buttons must stay completely inside each card rectangle")
+	for forge_tile_value in forge_grid.get_children():
+		var forge_tile := forge_tile_value as PanelContainer
+		_assert(forge_tile.find_child("CardClickTarget", false, false) is Button and forge_tile.find_children("*", "Button", true, false).size() == 1, "Clicking anywhere on a forge card should upgrade it without a separate bottom button")
+	var forge_touch := InputEventScreenTouch.new()
+	forge_touch.pressed = true
+	forge_touch.position = Vector2(500, 420)
+	main_scene.meta_overlay._on_card_scroll_gui_input(forge_touch)
+	var forge_drag := InputEventScreenDrag.new()
+	forge_drag.position = Vector2(500, 120)
+	main_scene.meta_overlay._on_card_scroll_gui_input(forge_drag)
+	_assert(shop_scroll.scroll_vertical > 0, "Forge inventory should support vertical touch dragging when many cards are owned")
 	main_scene.meta_overlay.close()
+	for close_name in ["MultiplayerCloseButton", "LeaveLobbyButton", "SettingsCloseButton"]:
+		var original_close := main_scene.home_menu.find_child(close_name, true, false) as Button
+		_assert(original_close != null and original_close.text.is_empty() and original_close.icon.resource_path.ends_with("skillup_cancel.png"), "Home and multiplayer close actions should use the original APK close artwork: " + close_name)
 	main_scene.lan_lobby.room_state = main_scene.lan_lobby._empty_room_state()
 	var network_config: Dictionary = main_scene.lan_lobby.build_match_config()
 	main_scene._on_network_match_requested(network_config, "slot1")
@@ -184,6 +208,17 @@ func _run() -> void:
 	await create_timer(0.9, true, false, true).timeout
 	_assert(main_scene.result_overlay.visible and main_scene.result_overlay.title_label.text == "胜利", "destroying the enemy castle must open the animated victory result panel")
 	_assert(main_scene.result_overlay.stats_row.get_child_count() == 5 and main_scene.result_overlay.unit_row.get_child_count() >= 3 and main_scene.result_overlay.buff_row.get_child_count() >= 1, "results must show kills, earned gold, earned gems, highest hero-assisted kill streak and hero deaths plus run cards")
+	for index in 10:
+		main_scene.result_overlay._add_card_tile(main_scene.result_overlay.unit_row, {"name": "Scroll %d" % index, "level": 1})
+	await process_frame
+	var result_touch := InputEventScreenTouch.new()
+	result_touch.pressed = true
+	result_touch.position = Vector2(800, 60)
+	main_scene.result_overlay._on_card_scroll_gui_input(result_touch, main_scene.result_overlay.unit_scroll)
+	var result_drag := InputEventScreenDrag.new()
+	result_drag.position = Vector2(100, 60)
+	main_scene.result_overlay._on_card_scroll_gui_input(result_drag, main_scene.result_overlay.unit_scroll)
+	_assert(main_scene.result_overlay.unit_scroll.scroll_horizontal > 0, "Result unit and buff rows should support reliable horizontal touch dragging")
 	main_scene._return_from_result()
 	_assert(not paused and not main_scene.network_sync.active and main_scene.home_menu.visible and main_scene.home_menu.lobby_page.get_meta("panel", main_scene.home_menu.lobby_page).visible, "multiplayer result confirmation must return to the connected lobby without pausing")
 

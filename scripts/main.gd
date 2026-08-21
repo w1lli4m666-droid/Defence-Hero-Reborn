@@ -190,7 +190,7 @@ func _build_hud() -> void:
 	market_button.tooltip_text = GameLocalization.text("商店、黑市与锻造")
 	market_button.position = Vector2(1144, 9)
 	market_button.size = Vector2(52, 50)
-	market_button.icon = load("res://assets_local/original/assets/wm/shopico_blackmarket.png")
+	market_button.icon = load("res://assets_local/original/assets/wm/shopico_buy.png")
 	market_button.add_theme_constant_override("icon_max_width", 42)
 	market_button.expand_icon = true
 	market_button.pressed.connect(func(): meta_overlay.open())
@@ -215,8 +215,8 @@ func _build_hud() -> void:
 	hud.add_child(message_label)
 
 	var bottom_panel := PanelContainer.new()
-	bottom_panel.position = Vector2(12, 546)
-	bottom_panel.size = Vector2(1256, 154)
+	bottom_panel.position = Vector2(12, 542)
+	bottom_panel.size = Vector2(1256, 166)
 	hud.add_child(bottom_panel)
 	var bottom_box := VBoxContainer.new()
 	bottom_box.add_theme_constant_override("separation", 4)
@@ -228,7 +228,7 @@ func _build_hud() -> void:
 	unit_scroll = ScrollContainer.new()
 	unit_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	unit_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	unit_scroll.custom_minimum_size = Vector2(1236, 72)
+	unit_scroll.custom_minimum_size = Vector2(1236, 88)
 	unit_scroll.gui_input.connect(_on_unit_scroll_gui_input)
 	bottom_box.add_child(unit_scroll)
 	unit_scroll.add_child(unit_controls)
@@ -244,7 +244,7 @@ func _build_hud() -> void:
 	buff_scroll = ScrollContainer.new()
 	buff_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	buff_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	buff_scroll.custom_minimum_size = Vector2(1236, 50)
+	buff_scroll.custom_minimum_size = Vector2(1236, 54)
 	buff_scroll.gui_input.connect(_on_buff_scroll_gui_input)
 	bottom_box.add_child(buff_scroll)
 	buff_scroll.add_child(buff_controls)
@@ -372,6 +372,13 @@ func _build_settings_popup(hud: CanvasLayer) -> void:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(500, 330)
 	center.add_child(panel)
+	var original_frame := TextureRect.new()
+	original_frame.texture = load("res://assets_local/original/assets/wm/worldmap_popup.png")
+	original_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	original_frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	original_frame.stretch_mode = TextureRect.STRETCH_SCALE
+	original_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(original_frame)
 	var root_box := VBoxContainer.new()
 	root_box.add_theme_constant_override("separation", 18)
 	panel.add_child(root_box)
@@ -385,9 +392,13 @@ func _build_settings_popup(hud: CanvasLayer) -> void:
 	header.add_child(title)
 	var close_button := Button.new()
 	close_button.name = "SettingsCloseButton"
-	close_button.text = "×"
-	close_button.custom_minimum_size = Vector2(48, 42)
-	close_button.add_theme_font_size_override("font_size", 26)
+	close_button.text = ""
+	close_button.tooltip_text = GameLocalization.text("关闭")
+	close_button.custom_minimum_size = Vector2(58, 54)
+	close_button.icon = load("res://assets_local/original/assets/wm/skillup_cancel.png")
+	close_button.expand_icon = true
+	close_button.add_theme_constant_override("icon_max_width", 48)
+	close_button.flat = true
 	close_button.pressed.connect(_close_settings)
 	header.add_child(close_button)
 	bgm_volume_slider = _add_volume_setting(root_box, GameLocalization.text("BGM 音量"), "BGM")
@@ -628,8 +639,14 @@ func _on_stats_changed(snapshot: Dictionary) -> void:
 		var owned_star := maxi(1, meta_progression.get_unit_star_for_content(unit_id)) if meta_progression != null else 1
 		var cost := battle.get_unit_spawn_cost(unit_id, owned_star)
 		var button: Button = unit_buttons[unit_id]
-		var label: Label = button.get_meta("content_label")
-		label.text = "%s%s\n%d" % [definition.get("name", unit_id), " " + "★".repeat(owned_star) if owned_star > 1 else "", cost]
+		var name_label: Label = button.get_meta("name_label")
+		var star_label: Label = button.get_meta("star_label")
+		var cost_label: Label = button.get_meta("cost_label")
+		name_label.text = str(definition.get("name", unit_id))
+		var bonus_mechanic := meta_progression.get_unit_bonus_mechanic_for_content(unit_id) if meta_progression != null and owned_star >= 3 else ""
+		star_label.text = "%s%s" % ["★".repeat(owned_star), "　" + bonus_mechanic if not bonus_mechanic.is_empty() else ""]
+		star_label.add_theme_color_override("font_color", _unit_star_color(owned_star))
+		cost_label.text = "%s %d" % [GameLocalization.text("补给"), cost]
 		button.disabled = int(snapshot["supply"]) < cost or population_full
 	_sync_skill_buttons(snapshot.get("unlocked_skills", []))
 	for skill_id in skill_buttons:
@@ -647,13 +664,13 @@ func _rebuild_unit_buttons() -> void:
 		child.queue_free()
 	unit_buttons.clear()
 	var roster := battle.get_unit_roster()
-	var button_width := 138.0 if roster.size() >= 4 else 220.0
+	var button_width := 172.0 if roster.size() >= 4 else 240.0
 	unit_controls.custom_minimum_size.x = roster.size() * (button_width + 8.0)
 	for unit_id in roster:
 		var definition := battle.get_unit_definition(unit_id)
 		var button := Button.new()
 		button.text = ""
-		button.custom_minimum_size = Vector2(button_width, 62)
+		button.custom_minimum_size = Vector2(button_width, 80)
 		button.mouse_filter = Control.MOUSE_FILTER_PASS
 		var art_path := str(definition.get("card_art", "res://assets_local/original/assets/card/cardimg_%s.png" % unit_id))
 		if ResourceLoader.exists(art_path):
@@ -661,20 +678,28 @@ func _rebuild_unit_buttons() -> void:
 			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			art.texture = load(art_path)
-			art.position = Vector2(5, 5)
-			art.size = Vector2(52, 52)
+			art.position = Vector2(5, 6)
+			art.size = Vector2(66, 68)
 			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			button.add_child(art)
-		var label := Label.new()
-		label.text = str(definition.get("name", unit_id))
-		label.position = Vector2(60, 6)
-		label.size = Vector2(button_width - 64, 50)
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_font_size_override("font_size", 14)
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		button.add_child(label)
-		button.set_meta("content_label", label)
+		var text_box := VBoxContainer.new()
+		text_box.position = Vector2(74, 5)
+		text_box.size = Vector2(button_width - 78, 70)
+		text_box.add_theme_constant_override("separation", 0)
+		text_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(text_box)
+		var name_label := _make_unit_card_line(15, Color("f3ead5"))
+		name_label.text = str(definition.get("name", unit_id))
+		text_box.add_child(name_label)
+		var star_label := _make_unit_card_line(14, _unit_star_color(1))
+		star_label.text = "★"
+		text_box.add_child(star_label)
+		var cost_label := _make_unit_card_line(14, Color("9dd9ff"))
+		cost_label.text = "%s %d" % [GameLocalization.text("补给"), battle.get_unit_spawn_cost(unit_id, 1)]
+		text_box.add_child(cost_label)
+		button.set_meta("name_label", name_label)
+		button.set_meta("star_label", star_label)
+		button.set_meta("cost_label", cost_label)
 		button.pressed.connect(func():
 			if not _unit_drag_consumed:
 				var star := maxi(1, meta_progression.get_unit_star_for_content(unit_id)) if meta_progression != null else 1
@@ -682,6 +707,22 @@ func _rebuild_unit_buttons() -> void:
 		)
 		unit_controls.add_child(button)
 		unit_buttons[unit_id] = button
+
+
+func _make_unit_card_line(font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.custom_minimum_size.y = 22.0
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+func _unit_star_color(star: int) -> Color:
+	return Color("c0ae93") if star <= 1 else Color("e3e8ef") if star == 2 else Color("ffd45f")
 
 
 func _on_unit_scroll_gui_input(event: InputEvent) -> void:
@@ -701,6 +742,23 @@ func _on_unit_scroll_gui_input(event: InputEvent) -> void:
 		if absf(distance) >= 4.0:
 			_unit_drag_consumed = true
 			unit_scroll.scroll_horizontal = roundi(_unit_drag_start_scroll - distance)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			_unit_drag_pressed = true
+			_unit_drag_consumed = false
+			_unit_drag_start_mouse_x = event.position.x
+			_unit_drag_start_scroll = unit_scroll.scroll_horizontal
+		else:
+			_unit_drag_pressed = false
+			if _unit_drag_consumed:
+				get_viewport().set_input_as_handled()
+				call_deferred("_reset_unit_drag_consumed")
+	elif event is InputEventScreenDrag and _unit_drag_pressed:
+		var touch_distance: float = event.position.x - _unit_drag_start_mouse_x
+		if absf(touch_distance) >= 4.0:
+			_unit_drag_consumed = true
+			unit_scroll.scroll_horizontal = roundi(_unit_drag_start_scroll - touch_distance)
 			get_viewport().set_input_as_handled()
 
 

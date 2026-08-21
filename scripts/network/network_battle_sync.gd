@@ -80,11 +80,21 @@ func _process(delta: float) -> void:
 	_state_remaining -= delta
 	_full_state_remaining -= delta
 	if _state_remaining <= 0.0:
-		_state_remaining += STATE_INTERVAL
+		_state_remaining += _state_interval_for_load()
 		_receive_entity_state.rpc(_collect_entity_state())
 	if _full_state_remaining <= 0.0:
-		_full_state_remaining += FULL_STATE_INTERVAL
+		_full_state_remaining += _full_state_interval_for_load()
 		_receive_full_state.rpc(_collect_full_state(), _collect_resources())
+
+
+func _state_interval_for_load() -> float:
+	var count: int = battle.get_active_combatant_count()
+	return 0.20 if count >= 320 else 0.15 if count >= 180 else STATE_INTERVAL
+
+
+func _full_state_interval_for_load() -> float:
+	var count: int = battle.get_active_combatant_count()
+	return 1.80 if count >= 320 else 1.20 if count >= 180 else FULL_STATE_INTERVAL
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -330,7 +340,7 @@ func _on_network_visual_event(event_type: String, payload: Dictionary) -> void:
 		_receive_visual_event.rpc(event_type, payload)
 
 
-@rpc("authority", "call_remote", "reliable")
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
 func _receive_visual_event(event_type: String, payload: Dictionary) -> void:
 	if is_authority or not active:
 		return

@@ -216,6 +216,7 @@ func _card_scroll(node_name: String) -> ScrollContainer:
 	scroll.custom_minimum_size = Vector2(970, 126)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone = 6
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	scroll.add_child(row)
@@ -224,25 +225,63 @@ func _card_scroll(node_name: String) -> ScrollContainer:
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.custom_minimum_size.y = 0.0
 	scroll.set_meta("dragging", false)
+	scroll.set_meta("drag_consumed", false)
+	scroll.set_meta("drag_start_x", 0.0)
+	scroll.set_meta("drag_start_scroll", 0)
 	scroll.gui_input.connect(_on_card_scroll_gui_input.bind(scroll))
 	return scroll
 
 
 func _on_card_scroll_gui_input(event: InputEvent, scroll: ScrollContainer) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		scroll.set_meta("dragging", event.pressed)
-	if event is InputEventMouseMotion and bool(scroll.get_meta("dragging", false)):
-		scroll.scroll_horizontal = maxi(0, scroll.scroll_horizontal - roundi(event.relative.x))
+		if event.pressed:
+			_begin_card_drag(scroll, event.position.x)
+		else:
+			_end_card_drag(scroll)
+	elif event is InputEventMouseMotion and bool(scroll.get_meta("dragging", false)):
+		_update_card_drag(scroll, event.position.x)
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			_begin_card_drag(scroll, event.position.x)
+		else:
+			_end_card_drag(scroll)
+	elif event is InputEventScreenDrag and bool(scroll.get_meta("dragging", false)):
+		_update_card_drag(scroll, event.position.x)
+
+
+func _begin_card_drag(scroll: ScrollContainer, pointer_x: float) -> void:
+	scroll.set_meta("dragging", true)
+	scroll.set_meta("drag_consumed", false)
+	scroll.set_meta("drag_start_x", pointer_x)
+	scroll.set_meta("drag_start_scroll", scroll.scroll_horizontal)
+
+
+func _update_card_drag(scroll: ScrollContainer, pointer_x: float) -> void:
+	var distance := pointer_x - float(scroll.get_meta("drag_start_x", pointer_x))
+	if absf(distance) < 6.0:
+		return
+	scroll.set_meta("drag_consumed", true)
+	scroll.scroll_horizontal = maxi(0, int(scroll.get_meta("drag_start_scroll", 0)) - roundi(distance))
+	scroll.accept_event()
+
+
+func _end_card_drag(scroll: ScrollContainer) -> void:
+	scroll.set_meta("dragging", false)
+	if bool(scroll.get_meta("drag_consumed", false)):
 		scroll.accept_event()
-	if event is InputEventScreenDrag:
-		scroll.scroll_horizontal = maxi(0, scroll.scroll_horizontal - roundi(event.relative.x))
-		scroll.accept_event()
+		call_deferred("_reset_card_drag", scroll)
+
+
+func _reset_card_drag(scroll: ScrollContainer) -> void:
+	if is_instance_valid(scroll):
+		scroll.set_meta("drag_consumed", false)
 
 
 func _add_card_tile(parent: HBoxContainer, descriptor: Dictionary) -> void:
 	var tile := PanelContainer.new()
 	tile.custom_minimum_size = Vector2(104, 116)
 	tile.tooltip_text = str(descriptor.get("description", descriptor.get("name", "")))
+	tile.mouse_filter = Control.MOUSE_FILTER_PASS
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.045, 0.055, 0.06, 0.94)
 	style.border_color = Color("b6934d")
@@ -252,11 +291,13 @@ func _add_card_tile(parent: HBoxContainer, descriptor: Dictionary) -> void:
 	parent.add_child(tile)
 	var box := VBoxContainer.new()
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(box)
 	var art := TextureRect.new()
 	art.custom_minimum_size = Vector2(92, 78)
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var art_path := str(descriptor.get("art", ""))
 	if ResourceLoader.exists(art_path):
 		art.texture = load(art_path)
@@ -267,6 +308,7 @@ func _add_card_tile(parent: HBoxContainer, descriptor: Dictionary) -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.add_theme_font_size_override("font_size", 13)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(label)
 
 

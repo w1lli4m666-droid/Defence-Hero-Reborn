@@ -204,8 +204,7 @@ func _build_multiplayer_page() -> void:
 	actions.add_child(join_button)
 	var create := _wide_button("CreateRoomButton", _tr("create"), _create_room)
 	actions.add_child(create)
-	var back := _wide_button("MultiplayerBackButton", _tr("back"), func(): _show_page(main_page))
-	multiplayer_page.add_child(back)
+	_add_original_close_button(multiplayer_page, "MultiplayerCloseButton", _tr("back"), func(): _show_page(main_page))
 	_rebuild_room_list([])
 
 
@@ -241,8 +240,7 @@ func _build_lobby_page() -> void:
 	local_controls.add_child(ready_button)
 	start_button = _wide_button("StartNetworkMatchButton", _tr("start"), func(): lobby.start_match())
 	lobby_page.add_child(start_button)
-	var leave := _wide_button("LeaveLobbyButton", _tr("leave"), _leave_room)
-	lobby_page.add_child(leave)
+	_add_original_close_button(lobby_page, "LeaveLobbyButton", _tr("leave"), _leave_room)
 
 
 func _build_settings_page() -> void:
@@ -266,7 +264,7 @@ func _build_settings_page() -> void:
 	language_select.item_selected.connect(_on_language_selected)
 	language_row.add_child(language_select)
 	_add_menu_button(settings_page, "SettingsExitButton", _tr("exit"), func(): exit_requested.emit())
-	_add_menu_button(settings_page, "SettingsBackButton", _tr("back"), func(): _show_page(main_page))
+	_add_original_close_button(settings_page, "SettingsCloseButton", _tr("back"), func(): _show_page(main_page))
 
 
 func _make_page(node_name: String, position_value: Vector2, size_value: Vector2) -> VBoxContainer:
@@ -291,6 +289,27 @@ func _add_page_title(parent: VBoxContainer, text_value: String) -> void:
 	label.add_theme_font_size_override("font_size", 34)
 	label.add_theme_color_override("font_color", Color("ffd46a"))
 	parent.add_child(label)
+
+
+func _add_original_close_button(page: VBoxContainer, node_name: String, tooltip: String, action: Callable) -> Button:
+	var panel := page.get_meta("panel") as PanelContainer
+	var overlay := Control.new()
+	overlay.name = node_name + "Overlay"
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(overlay)
+	var button := Button.new()
+	button.name = node_name
+	button.text = ""
+	button.tooltip_text = tooltip
+	button.position = Vector2(panel.size.x - 70.0, 10.0)
+	button.size = Vector2(58, 56)
+	button.icon = load("res://assets_local/original/assets/wm/skillup_cancel.png")
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 50)
+	button.flat = true
+	button.pressed.connect(action)
+	overlay.add_child(button)
+	return button
 
 
 func _add_menu_button(parent: VBoxContainer, node_name: String, text_value: String, action: Callable, icon_path := "") -> Button:
@@ -530,7 +549,7 @@ func _configure_touch_option_button(button: OptionButton) -> void:
 	button.custom_minimum_size.y = 64.0
 	button.add_theme_font_size_override("font_size", 22)
 	var popup := button.get_popup()
-	popup.custom_minimum_size = Vector2(280, 132)
+	popup.min_size = Vector2i(280, 132)
 	popup.add_theme_font_size_override("font_size", 24)
 	popup.add_theme_constant_override("v_separation", 18)
 	popup.add_theme_constant_override("item_start_padding", 22)

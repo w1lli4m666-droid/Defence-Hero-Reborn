@@ -6,6 +6,7 @@ const GameLocalization = preload("res://scripts/i18n/game_localization.gd")
 signal changed
 signal message(text: String)
 signal forge_resolved(card_id: String, success: bool, result_text: String)
+signal purchase_completed(card: Dictionary, text: String)
 
 const ContentDatabaseScript = preload("res://scripts/data/content_database.gd")
 const FORGE_MECHANICS_PATH := "res://data/forge_mechanics.json"
@@ -221,6 +222,14 @@ func get_unit_star_for_content(unit_id: String) -> int:
 	return highest
 
 
+func get_unit_bonus_mechanic_for_content(unit_id: String) -> String:
+	for card_id in inventory:
+		var card: Dictionary = content.meta_cards.get(card_id, {})
+		if str(card.get("type", "")) == "unit" and str(card.get("content_id", "")) == unit_id:
+			return str(inventory[card_id].get("bonus_mechanic_name", ""))
+	return ""
+
+
 func buy_card(card_id: String, from_black_market := false) -> bool:
 	if not content.meta_cards.has(card_id):
 		return false
@@ -257,6 +266,7 @@ func buy_card(card_id: String, from_black_market := false) -> bool:
 	if bool(acquisition.get("merged", false)):
 		last_purchase_text += GameLocalization.text("（自动合成%s）") % (GameLocalization.text("，强化归零") if str(card.get("type", "")) == "unit" else "")
 	message.emit(last_purchase_text)
+	purchase_completed.emit(last_purchase_card.duplicate(true), last_purchase_text)
 	if from_black_market:
 		black_market_ids.erase(card_id)
 		black_market_offer_stars.erase(card_id)

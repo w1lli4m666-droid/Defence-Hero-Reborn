@@ -37,6 +37,12 @@ func _run() -> void:
 	battle.right_castle.hp = enemy_castle_damaged_hp
 	battle._apply_castle_healing_domain()
 	_assert(absf(battle.right_castle.hp - enemy_castle_damaged_hp - 500.0) < 0.1, "敌方城堡第一波每秒应恢复 500 生命")
+	battle.enemy_wave = 1
+	_assert(absf(battle.get_ranged_damage_reduction(1) - 0.50) < 0.001, "单人第一波敌军应只有一阶段举盾")
+	battle.enemy_wave = 2
+	_assert(absf(battle.get_ranged_damage_reduction(1) - 0.70) < 0.001, "单人第二波敌军应升级为二阶段举盾")
+	battle.enemy_wave = 3
+	_assert(absf(battle.get_ranged_damage_reduction(1) - 0.90) < 0.001, "单人第三波起敌军应拥有满级举盾")
 	battle.enemy_wave = 8
 	battle._update_enemy_castle_wave_scaling()
 	_assert(absf(float(battle.right_castle.trait_values["damage_reduction"]) - 0.45) < 0.001, "敌方城堡第八波减伤应为 45%")

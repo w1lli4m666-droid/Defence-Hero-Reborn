@@ -16,6 +16,12 @@ var gold_label: Label
 var gem_label: Label
 var population_label: Label
 var content_box: VBoxContainer
+var card_scroll: ScrollContainer
+var tab_buttons: HBoxContainer
+var market_refresh_button: Button
+var purchase_toast: PanelContainer
+var purchase_toast_label: Label
+var purchase_toast_tween: Tween
 var current_tab := "shop"
 var forge_animation_overlay: ColorRect
 var forge_hammer_animator: OriginalSpriteAnimator
@@ -25,6 +31,10 @@ var forge_result_shade: ColorRect
 var forge_audio: AudioStreamPlayer
 var forge_animation_playing := false
 var pause_gameplay := true
+var _card_drag_pressed := false
+var _card_drag_consumed := false
+var _card_drag_start_y := 0.0
+var _card_drag_start_scroll := 0
 
 
 func setup(progression_ref: MetaProgression) -> void:
@@ -33,6 +43,7 @@ func setup(progression_ref: MetaProgression) -> void:
 	_build_ui()
 	progression.changed.connect(_refresh)
 	progression.forge_resolved.connect(_play_forge_result)
+	progression.purchase_completed.connect(_show_purchase_toast)
 	visible = false
 
 
@@ -95,40 +106,102 @@ func _build_ui() -> void:
 	gem_label = _add_icon_counter(currencies, "res://assets_local/original/assets/card/cardicon_gem_blue.png", GameLocalization.text("宝石"))
 	population_label = _add_icon_counter(currencies, "res://assets_local/original/assets/ui/battleui_maxunit.png", GameLocalization.text("人口上限"))
 	var close_button := Button.new()
-	close_button.text = GameLocalization.text("返回战场")
-	close_button.custom_minimum_size = Vector2(145, 42)
+	close_button.name = "MarketCloseButton"
+	close_button.text = ""
+	close_button.tooltip_text = GameLocalization.text("返回战场")
+	close_button.custom_minimum_size = Vector2(60, 54)
+	close_button.icon = load("res://assets_local/original/assets/wm/skillup_cancel.png")
+	close_button.expand_icon = true
+	close_button.add_theme_constant_override("icon_max_width", 48)
+	close_button.flat = true
 	close_button.pressed.connect(close)
 	header.add_child(close_button)
 
-	var tabs := HBoxContainer.new()
-	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
-	tabs.add_theme_constant_override("separation", 12)
-	root_box.add_child(tabs)
+	var tab_row := HBoxContainer.new()
+	tab_row.name = "MarketTabRow"
+	root_box.add_child(tab_row)
+	var left_balance := Control.new()
+	left_balance.custom_minimum_size.x = 60.0
+	tab_row.add_child(left_balance)
+	var tab_center := CenterContainer.new()
+	tab_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tab_row.add_child(tab_center)
+	tab_buttons = HBoxContainer.new()
+	tab_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	tab_buttons.add_theme_constant_override("separation", 12)
+	tab_center.add_child(tab_buttons)
 	for tab_data in [
 		["shop", GameLocalization.text("商店"), "res://assets_local/original/assets/wm/shopico_buy.png"],
 		["black", GameLocalization.text("黑市"), "res://assets_local/original/assets/wm/shopico_blackmarket.png"],
 		["forge", GameLocalization.text("锻造"), "res://assets_local/original/assets/wm/enchantico_unitcard.png"]
 	]:
 		var button := Button.new()
-		button.text = ""
+		button.text = tab_data[1]
 		button.tooltip_text = tab_data[1]
-		button.custom_minimum_size = Vector2(170, 52)
+		button.custom_minimum_size = Vector2(190, 60)
 		button.expand_icon = true
+		button.add_theme_constant_override("icon_max_width", 38)
+		button.add_theme_font_size_override("font_size", 19)
 		if ResourceLoader.exists(tab_data[2]):
 			button.icon = load(tab_data[2])
 		button.pressed.connect(_switch_tab.bind(tab_data[0]))
-		tabs.add_child(button)
+		tab_buttons.add_child(button)
+	market_refresh_button = Button.new()
+	market_refresh_button.name = "MarketRefreshButton"
+	market_refresh_button.text = ""
+	market_refresh_button.custom_minimum_size = Vector2(60, 60)
+	market_refresh_button.icon = load("res://assets_local/ui_refresh.svg")
+	market_refresh_button.expand_icon = true
+	market_refresh_button.add_theme_constant_override("icon_max_width", 52)
+	market_refresh_button.flat = true
+	market_refresh_button.pressed.connect(_refresh_current_market)
+	tab_row.add_child(market_refresh_button)
 
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(1200, 568)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	root_box.add_child(scroll)
+	card_scroll = ScrollContainer.new()
+	card_scroll.name = "MarketCardScroll"
+	card_scroll.custom_minimum_size = Vector2(1200, 564)
+	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	card_scroll.scroll_deadzone = 6
+	card_scroll.gui_input.connect(_on_card_scroll_gui_input)
+	root_box.add_child(card_scroll)
 	content_box = VBoxContainer.new()
 	content_box.custom_minimum_size = Vector2(1185, 0)
+	content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content_box.add_theme_constant_override("separation", 10)
-	scroll.add_child(content_box)
+	card_scroll.add_child(content_box)
+	_build_purchase_toast()
 	_build_forge_animation_overlay()
+
+
+func _build_purchase_toast() -> void:
+	purchase_toast = PanelContainer.new()
+	purchase_toast.name = "PurchaseToast"
+	purchase_toast.position = Vector2(340, 78)
+	purchase_toast.size = Vector2(600, 62)
+	purchase_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	purchase_toast.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.055, 0.025, 0.97), Color("e0b15d"), 2))
+	backdrop.add_child(purchase_toast)
+	purchase_toast_label = Label.new()
+	purchase_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	purchase_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	purchase_toast_label.add_theme_font_size_override("font_size", 20)
+	purchase_toast_label.add_theme_color_override("font_color", Color("ffe09a"))
+	purchase_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	purchase_toast.add_child(purchase_toast_label)
+	purchase_toast.hide()
+
+
+func _show_purchase_toast(_card: Dictionary, text_value: String) -> void:
+	if purchase_toast_tween != null and purchase_toast_tween.is_valid():
+		purchase_toast_tween.kill()
+	purchase_toast_label.text = text_value
+	purchase_toast.modulate.a = 1.0
+	purchase_toast.show()
+	purchase_toast_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	purchase_toast_tween.tween_interval(0.75)
+	purchase_toast_tween.tween_property(purchase_toast, "modulate:a", 0.0, 0.25)
+	purchase_toast_tween.tween_callback(purchase_toast.hide)
 
 
 func _build_forge_animation_overlay() -> void:
@@ -238,18 +311,15 @@ func _refresh() -> void:
 	for child in content_box.get_children():
 		child.queue_free()
 	_update_background()
-	if not progression.last_purchase_card.is_empty():
-		_add_purchase_banner()
+	_update_market_refresh_button()
 	if current_tab == "shop":
 		title_label.text = ""
-		_add_refresh_bar(false)
 		var shop_grid := _make_grid()
 		content_box.add_child(shop_grid)
 		for card in progression.get_shop_cards():
 			_add_shop_tile(shop_grid, card, false)
 	elif current_tab == "black":
 		title_label.text = ""
-		_add_refresh_bar(true)
 		var black_grid := _make_grid()
 		content_box.add_child(black_grid)
 		for card in progression.get_black_market_cards():
@@ -276,26 +346,19 @@ func _update_background() -> void:
 		background_art.texture = load(path)
 
 
-func _add_refresh_bar(black_market: bool) -> void:
-	var bar := HBoxContainer.new()
-	bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	content_box.add_child(bar)
-	var refresh := Button.new()
-	var cost := progression.get_black_refresh_cost() if black_market else progression.get_shop_refresh_cost()
-	refresh.text = GameLocalization.text("%d　刷新") % cost
-	refresh.tooltip_text = GameLocalization.text("消耗金币刷新整页")
-	if ResourceLoader.exists("res://assets_local/original/assets/card/cardicon_gold.png"):
-		refresh.icon = load("res://assets_local/original/assets/card/cardicon_gold.png")
-		refresh.expand_icon = true
-	refresh.disabled = false
-	refresh.custom_minimum_size = Vector2(230, 42)
-	refresh.pressed.connect(func():
-		if black_market:
-			progression.refresh_black_market()
-		else:
-			progression.refresh_shop()
-	)
-	bar.add_child(refresh)
+func _update_market_refresh_button() -> void:
+	market_refresh_button.visible = current_tab in ["shop", "black"]
+	if not market_refresh_button.visible:
+		return
+	var cost := progression.get_black_refresh_cost() if current_tab == "black" else progression.get_shop_refresh_cost()
+	market_refresh_button.tooltip_text = "%s · %s %d" % [GameLocalization.text("刷新"), GameLocalization.text("金币"), cost]
+
+
+func _refresh_current_market() -> void:
+	if current_tab == "black":
+		progression.refresh_black_market()
+	elif current_tab == "shop":
+		progression.refresh_shop()
 
 
 func _make_grid() -> GridContainer:
@@ -333,6 +396,7 @@ func _add_purchase_banner() -> void:
 func _add_shop_tile(parent: GridContainer, card: Dictionary, black_market: bool) -> void:
 	var tile := PanelContainer.new()
 	tile.custom_minimum_size = Vector2(282, 184)
+	tile.mouse_filter = Control.MOUSE_FILTER_PASS
 	var rarity := str(card.get("rarity", "common"))
 	var rarity_colors := {
 		"common": Color("a89a82"),
@@ -345,6 +409,7 @@ func _add_shop_tile(parent: GridContainer, card: Dictionary, black_market: bool)
 	parent.add_child(tile)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(box)
 	var art := TextureRect.new()
 	art.custom_minimum_size = Vector2(0, 50)
@@ -361,6 +426,7 @@ func _add_shop_tile(parent: GridContainer, card: Dictionary, black_market: bool)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.add_theme_font_size_override("font_size", 18)
 	name_label.add_theme_color_override("font_color", border.lightened(0.2))
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(name_label)
 	var description := Label.new()
 	description.text = str(card.get("description", ""))
@@ -373,17 +439,14 @@ func _add_shop_tile(parent: GridContainer, card: Dictionary, black_market: bool)
 	description.max_lines_visible = 2
 	description.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	description.clip_text = true
+	description.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(description)
 	var price := int(card.get("offer_price", card.get("black_market_price", card.get("price", 0))))
-	var buy := Button.new()
-	buy.text = GameLocalization.text("%d　购买") % price
-	buy.tooltip_text = GameLocalization.text("消耗金币购买")
-	if ResourceLoader.exists("res://assets_local/original/assets/card/cardicon_gold.png"):
-		buy.icon = load("res://assets_local/original/assets/card/cardicon_gold.png")
-		buy.expand_icon = true
-	buy.custom_minimum_size.y = 34
-	buy.pressed.connect(func(): progression.buy_card(str(card.get("id", "")), black_market))
-	box.add_child(buy)
+	box.add_child(_make_cost_row("res://assets_local/original/assets/card/cardicon_gold.png", str(price)))
+	_add_card_click_target(tile, func():
+		if not _card_drag_consumed:
+			progression.buy_card(str(card.get("id", "")), black_market)
+	)
 
 
 func _add_forge_tile(parent: GridContainer, card: Dictionary) -> void:
@@ -394,10 +457,12 @@ func _add_forge_tile(parent: GridContainer, card: Dictionary) -> void:
 	var cost := progression.get_run_forge_cost(card_id, copy_index)
 	var tile := PanelContainer.new()
 	tile.custom_minimum_size = Vector2(282, 202)
+	tile.mouse_filter = Control.MOUSE_FILTER_PASS
 	tile.add_theme_stylebox_override("panel", _panel_style(Color(0.04, 0.025, 0.018, 0.92), Color("d68d3d"), 2))
 	parent.add_child(tile)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tile.add_child(box)
 	var art := TextureRect.new()
 	art.custom_minimum_size = Vector2(0, 54)
@@ -413,6 +478,7 @@ func _add_forge_tile(parent: GridContainer, card: Dictionary) -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 18)
 	label.add_theme_color_override("font_color", Color("ffd188"))
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(label)
 	var chance := Label.new()
 	var bonus_name := str(card.get("bonus_mechanic", ""))
@@ -426,21 +492,107 @@ func _add_forge_tile(parent: GridContainer, card: Dictionary) -> void:
 	chance.custom_minimum_size.y = 46
 	chance.max_lines_visible = 2
 	chance.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	chance.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(chance)
-	var forge := Button.new()
+	var cost_text := ""
 	if mechanic_reroll:
-		forge.text = GameLocalization.text("%d　重铸专属机制") % int(cost["gems"])
-		forge.tooltip_text = GameLocalization.text("消耗 %d 宝石，随机获得一个与当前不同的专属机制") % int(cost["gems"])
+		cost_text = "%s %d" % [GameLocalization.text("宝石"), int(cost["gems"])]
+		tile.tooltip_text = GameLocalization.text("消耗 %d 宝石，随机获得一个与当前不同的专属机制") % int(cost["gems"])
 	else:
-		forge.text = "%d / %d" % [cost["gold"], cost["gems"]]
-		forge.tooltip_text = GameLocalization.text("锻造：消耗 %d 金币和 %d 宝石") % [cost["gold"], cost["gems"]]
-	if ResourceLoader.exists("res://assets_local/original/assets/wm/enchantico_unitcard.png"):
-		forge.icon = load("res://assets_local/original/assets/wm/enchantico_unitcard.png")
-		forge.expand_icon = true
-	forge.disabled = level >= max_level and not mechanic_reroll
-	forge.custom_minimum_size.y = 36
-	forge.pressed.connect(func(): progression.forge_run_card(card_id, copy_index))
-	box.add_child(forge)
+		cost_text = "%s %d　%s %d" % [GameLocalization.text("金币"), cost["gold"], GameLocalization.text("宝石"), cost["gems"]]
+		tile.tooltip_text = GameLocalization.text("锻造：消耗 %d 金币和 %d 宝石") % [cost["gold"], cost["gems"]]
+	var cost_label := Label.new()
+	cost_label.text = cost_text
+	cost_label.custom_minimum_size.y = 30
+	cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cost_label.add_theme_font_size_override("font_size", 15)
+	cost_label.add_theme_color_override("font_color", Color("f6d28a") if level < max_level or mechanic_reroll else Color("887f70"))
+	cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(cost_label)
+	_add_card_click_target(tile, func():
+		if not _card_drag_consumed and (level < max_level or mechanic_reroll):
+			progression.forge_run_card(card_id, copy_index)
+	)
+
+
+func _make_cost_row(icon_path: String, value_text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.custom_minimum_size.y = 30
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(icon_path):
+		var icon := TextureRect.new()
+		icon.texture = load(icon_path)
+		icon.custom_minimum_size = Vector2(24, 24)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+	var value := Label.new()
+	value.text = value_text
+	value.add_theme_font_size_override("font_size", 17)
+	value.add_theme_color_override("font_color", Color("ffe09a"))
+	value.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(value)
+	return row
+
+
+func _add_card_click_target(tile: PanelContainer, callback: Callable) -> void:
+	var click_target := Button.new()
+	click_target.name = "CardClickTarget"
+	click_target.text = ""
+	click_target.flat = true
+	click_target.focus_mode = Control.FOCUS_NONE
+	click_target.mouse_filter = Control.MOUSE_FILTER_PASS
+	click_target.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	click_target.pressed.connect(callback)
+	tile.add_child(click_target)
+
+
+func _on_card_scroll_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_begin_card_drag(event.position.y)
+		else:
+			_end_card_drag()
+	elif event is InputEventMouseMotion and _card_drag_pressed:
+		_update_card_drag(event.position.y)
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			_begin_card_drag(event.position.y)
+		else:
+			_end_card_drag()
+	elif event is InputEventScreenDrag and _card_drag_pressed:
+		_update_card_drag(event.position.y)
+
+
+func _begin_card_drag(pointer_y: float) -> void:
+	_card_drag_pressed = true
+	_card_drag_consumed = false
+	_card_drag_start_y = pointer_y
+	_card_drag_start_scroll = card_scroll.scroll_vertical
+
+
+func _update_card_drag(pointer_y: float) -> void:
+	var distance := pointer_y - _card_drag_start_y
+	if absf(distance) < 6.0:
+		return
+	_card_drag_consumed = true
+	card_scroll.scroll_vertical = roundi(_card_drag_start_scroll - distance)
+	card_scroll.accept_event()
+
+
+func _end_card_drag() -> void:
+	_card_drag_pressed = false
+	if _card_drag_consumed:
+		card_scroll.accept_event()
+		call_deferred("_reset_card_drag_consumed")
+
+
+func _reset_card_drag_consumed() -> void:
+	_card_drag_consumed = false
 
 
 func _panel_style(background: Color, border: Color, width: int) -> StyleBoxFlat:

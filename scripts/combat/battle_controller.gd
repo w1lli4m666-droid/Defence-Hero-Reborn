@@ -28,6 +28,12 @@ const CAMERA_ZOOM_STEP := 0.12
 const ROAD_TOP := 270.0
 const ROAD_BOTTOM := 565.0
 const MOVE_RIPPLE_DURATION := 0.42
+const SPATIAL_BUCKET_SIZE := 160.0
+const SPATIAL_REBUILD_INTERVAL := 0.10
+const MOBILE_PROJECTILE_LIMIT := 96
+const MOBILE_EFFECT_LIMIT := 72
+const DESKTOP_PROJECTILE_LIMIT := 180
+const DESKTOP_EFFECT_LIMIT := 140
 const ENEMY_CASTLE_MAX_HP := 10000000.0
 const ENEMY_CASTLE_WALL_SHIELD := 50000.0
 const ENEMY_CASTLE_BASE_DAMAGE_REDUCTION := 0.10
@@ -161,6 +167,13 @@ var current_hero_kill_streak := 0
 var highest_hero_kill_streak := 0
 var _has_original_background := false
 var _sound_last_played: Dictionary = {}
+var _spatial_buckets: Dictionary = {0: {}, 1: {}}
+var _spatial_rebuild_remaining := 0.0
+var _spatial_index_ready := false
+var _active_projectile_visuals := 0
+var _active_effect_visuals := 0
+var _active_sound_players := 0
+var _mobile_runtime := false
 var _hero_double_cast_replay := false
 var _boss_mechanics: Array[Dictionary] = []
 var network_mode := false
@@ -253,6 +266,7 @@ var definitions := {
 
 func _ready() -> void:
 	rng.randomize()
+	_mobile_runtime = OS.has_feature("mobile") or OS.get_name() == "Android"
 	content = ContentDatabaseScript.new()
 	content.load_all()
 	_load_boss_mechanics()
@@ -446,6 +460,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if network_replica:
 		return
+	_update_spatial_index(delta)
 	if network_mode:
 		_process_network_authority(delta)
 		return
@@ -908,6 +923,7 @@ func _spawn_definition(definition: Dictionary, team_id: int, spawn_position: Vec
 		population_current += unit.population
 	else:
 		enemies.append(unit)
+	_register_unit_in_spatial_index(unit)
 	if unit.spawn_protection_remaining > 0.0:
 		spawn_effect("barrier", unit.position + Vector2(0, -42), unit, unit.spawn_protection_remaining)
 	return unit
@@ -1511,8 +1527,8 @@ func request_hero_skill(skill_id: String) -> bool:
 	if mechanic == "area_stun":
 		var targets: Array[Combatant] = []
 		var radius := float(skill.get("radius", 800.0))
-		for enemy in enemies.duplicate():
-			if is_instance_valid(enemy) and not enemy.dead and enemy.kind not in ["castle", "tower", "barracks", "wall"] and absf(enemy.position.x - hero.position.x) <= radius:
+		for enemy in get_units_in_range(1, hero.position.x, radius):
+			if enemy.kind not in ["castle", "tower", "barracks", "wall"]:
 				targets.append(enemy)
 		if targets.is_empty():
 			battle_message.emit(GameLocalization.text("邪恶之锤范围内没有敌人"))
@@ -1527,9 +1543,7 @@ func request_hero_skill(skill_id: String) -> bool:
 	elif mechanic == "area_fear":
 		var affected := 0
 		var radius := float(skill.get("radius", 125.0))
-		for enemy in enemies.duplicate():
-			if not is_instance_valid(enemy) or enemy.dead or absf(enemy.position.x - hero.position.x) > radius:
-				continue
+		for enemy in get_units_in_range(1, hero.position.x, radius):
 			if affected == 0:
 				_begin_hero_skill_cast(skill)
 			enemy.take_damage(get_damage(hero) * 1.25, hero)
@@ -1573,8 +1587,8 @@ func request_hero_skill(skill_id: String) -> bool:
 		_schedule_cast_effect(skill, "shield", hero.position + Vector2(0, -42), hero)
 	elif mechanic == "piercing_projectile":
 		var hit_count := 0
-		for enemy in enemies.duplicate():
-			if is_instance_valid(enemy) and not enemy.dead and enemy.position.x >= hero.position.x and enemy.position.x <= hero.position.x + 520.0:
+		for enemy in get_units_in_range(1, hero.position.x + 260.0, 260.0):
+			if enemy.position.x >= hero.position.x:
 				if hit_count == 0:
 					_begin_hero_skill_cast(skill)
 					_schedule_cast_effect(skill, "mana_charge", hero.position + Vector2(0, -48), hero)
@@ -1593,9 +1607,8 @@ func request_hero_skill(skill_id: String) -> bool:
 		var target_x := target.position.x
 		_schedule_cast_effect(skill, "holy_rain", Vector2(target_x, 350.0))
 		_schedule_cast_sound(skill, "holy_rain", Vector2(target_x, 390.0))
-		for enemy in enemies.duplicate():
-			if is_instance_valid(enemy) and not enemy.dead and absf(enemy.position.x - target_x) <= float(skill.get("radius", 150.0)):
-				enemy.take_damage(get_damage(hero) * float(skill.get("damage_multiplier", 1.5)), hero)
+		for enemy in get_units_in_range(1, target_x, float(skill.get("radius", 150.0))):
+			enemy.take_damage(get_damage(hero) * float(skill.get("damage_multiplier", 1.5)), hero)
 	elif mechanic == "area_heal":
 		_begin_hero_skill_cast(skill)
 		_schedule_cast_effect(skill, "healing_domain", hero.position + Vector2(0, -18), hero)
@@ -1704,19 +1717,113 @@ func _set_camera_zoom(new_zoom: float, focus_screen: Vector2) -> void:
 
 
 func find_target(unit: Combatant) -> Combatant:
-	var candidates: Array[Combatant] = enemies if unit.team == 0 else allies
+	if not _spatial_index_ready:
+		_rebuild_spatial_index()
+	var target_team := 1 - unit.team
+	var buckets: Dictionary = _spatial_buckets.get(target_team, {})
 	var best: Combatant
 	var best_distance := INF
-	for candidate in candidates:
-		if not is_instance_valid(candidate) or candidate.dead:
-			continue
-		if not candidate.is_targetable_by(unit):
-			continue
-		var distance := absf(candidate.position.x - unit.position.x)
-		if distance < best_distance:
-			best_distance = distance
-			best = candidate
+	var origin_bucket := floori(unit.position.x / SPATIAL_BUCKET_SIZE)
+	var max_bucket_offset := ceili(WORLD_WIDTH / SPATIAL_BUCKET_SIZE) + 1
+	for bucket_offset in max_bucket_offset:
+		var bucket_indices: Array = [origin_bucket] if bucket_offset == 0 else [origin_bucket - bucket_offset, origin_bucket + bucket_offset]
+		for bucket_index in bucket_indices:
+			for candidate_value in buckets.get(bucket_index, []):
+				var candidate: Combatant = candidate_value
+				if not is_instance_valid(candidate) or candidate.dead or not candidate.is_targetable_by(unit):
+					continue
+				var distance := absf(candidate.position.x - unit.position.x)
+				if distance < best_distance:
+					best_distance = distance
+					best = candidate
+		if best != null and float(bucket_offset - 1) * SPATIAL_BUCKET_SIZE > best_distance:
+			break
 	return best
+
+
+func _update_spatial_index(delta: float) -> void:
+	_spatial_rebuild_remaining -= delta
+	if _spatial_rebuild_remaining <= 0.0 or not _spatial_index_ready:
+		_spatial_rebuild_remaining = SPATIAL_REBUILD_INTERVAL
+		_rebuild_spatial_index()
+
+
+func _rebuild_spatial_index() -> void:
+	var rebuilt := {0: {}, 1: {}}
+	for team_id in [0, 1]:
+		var units: Array[Combatant] = allies if team_id == 0 else enemies
+		var team_buckets: Dictionary = rebuilt[team_id]
+		for unit in units:
+			if not is_instance_valid(unit) or unit.dead:
+				continue
+			var bucket_index := floori(unit.position.x / SPATIAL_BUCKET_SIZE)
+			if not team_buckets.has(bucket_index):
+				team_buckets[bucket_index] = []
+			team_buckets[bucket_index].append(unit)
+	_spatial_buckets = rebuilt
+	_spatial_index_ready = true
+
+
+func _register_unit_in_spatial_index(unit: Combatant) -> void:
+	# Keep newly spawned units queryable immediately without rebuilding every
+	# bucket during large wave spawns. Moving units are reconciled by the
+	# periodic rebuild.
+	if not _spatial_index_ready or not is_instance_valid(unit) or unit.dead:
+		return
+	var buckets: Dictionary = _spatial_buckets.get(unit.team, {})
+	var bucket_index := floori(unit.position.x / SPATIAL_BUCKET_SIZE)
+	if not buckets.has(bucket_index):
+		buckets[bucket_index] = []
+	buckets[bucket_index].append(unit)
+
+
+func get_units_in_range(team_id: int, center_x: float, radius: float, excluded: Combatant = null) -> Array[Combatant]:
+	if not _spatial_index_ready:
+		_rebuild_spatial_index()
+	var result: Array[Combatant] = []
+	var buckets: Dictionary = _spatial_buckets.get(team_id, {})
+	var first_bucket := floori((center_x - radius) / SPATIAL_BUCKET_SIZE) - 1
+	var last_bucket := floori((center_x + radius) / SPATIAL_BUCKET_SIZE) + 1
+	for bucket_index in range(first_bucket, last_bucket + 1):
+		for candidate_value in buckets.get(bucket_index, []):
+			var candidate: Combatant = candidate_value
+			if not is_instance_valid(candidate) or candidate.dead or candidate == excluded:
+				continue
+			if absf(candidate.position.x - center_x) <= radius:
+				result.append(candidate)
+	return result
+
+
+func get_active_combatant_count() -> int:
+	return allies.size() + enemies.size()
+
+
+func get_target_refresh_interval() -> float:
+	var count := get_active_combatant_count()
+	if _mobile_runtime:
+		return 0.22 if count >= 300 else 0.15 if count >= 160 else 0.10
+	return 0.14 if count >= 400 else 0.09
+
+
+func get_unit_animation_step() -> float:
+	var count := get_active_combatant_count()
+	if _mobile_runtime:
+		return 0.05 if count >= 300 else 0.033 if count >= 160 else 0.016
+	return 0.033 if count >= 450 else 0.016
+
+
+func is_world_x_visible(world_x: float, margin: float = 120.0) -> bool:
+	if world_camera == null:
+		return true
+	var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5
+	return absf(world_x - world_camera.position.x) <= visible_half_width + margin
+
+
+func should_show_unit_label(unit: Combatant) -> bool:
+	if unit == null or unit.kind in ["hero", "boss", "castle", "tower", "barracks", "wall"]:
+		return true
+	var threshold := 110 if _mobile_runtime else 240
+	return get_active_combatant_count() < threshold and is_world_x_visible(unit.position.x, 80.0)
 
 
 func limit_manual_move(unit: Combatant, proposed_x: float) -> float:
@@ -1760,14 +1867,9 @@ func get_combat_distance(attacker: Combatant, target: Combatant) -> float:
 
 
 func find_injured_ally(unit: Combatant, search_range: float) -> Combatant:
-	var candidates: Array[Combatant] = allies if unit.team == 0 else enemies
 	var best: Combatant
 	var lowest_ratio := 1.0
-	for candidate in candidates:
-		if not is_instance_valid(candidate) or candidate.dead or candidate == unit:
-			continue
-		if absf(candidate.position.x - unit.position.x) > search_range:
-			continue
+	for candidate in get_units_in_range(unit.team, unit.position.x, search_range, unit):
 		var ratio := candidate.hp / maxf(1.0, candidate.max_hp)
 		if ratio < lowest_ratio:
 			lowest_ratio = ratio
@@ -1799,9 +1901,9 @@ func get_damage(unit: Combatant) -> float:
 		result += aura_power + rage_bonus
 	if unit.has_trait("pack_bonus"):
 		var nearby_pack := 0
-		var friendly_units: Array[Combatant] = allies if unit.team == 0 else enemies
-		for candidate in friendly_units:
-			if is_instance_valid(candidate) and not candidate.dead and candidate != unit and candidate.content_id == unit.content_id and absf(candidate.position.x - unit.position.x) <= float(unit.trait_value("pack_radius", 130.0)):
+		var pack_radius := float(unit.trait_value("pack_radius", 130.0))
+		for candidate in get_units_in_range(unit.team, unit.position.x, pack_radius, unit):
+			if candidate.content_id == unit.content_id:
 				nearby_pack += 1
 		result *= 1.0 + minf(float(unit.trait_value("pack_max_bonus", 0.4)), nearby_pack * float(unit.trait_value("pack_bonus_each", 0.08)))
 	return result
@@ -1821,7 +1923,9 @@ func is_ranged_attacker(unit: Combatant) -> bool:
 
 func get_ranged_damage_reduction(team_id: int) -> float:
 	if not network_mode and team_id == 1:
-		return 0.90
+		# Single-player enemy "Raise Shield" ramps with the boss wave so the
+		# opening wave remains approachable: 50%, 70%, then the full 90%.
+		return [0.0, 0.50, 0.70, 0.90][clampi(enemy_wave, 1, 3)]
 	return clampf(float(get_team_run_state(team_id).get("ranged_damage_reduction", 0.0)), 0.0, 0.90)
 
 
@@ -1962,19 +2066,12 @@ func on_friendly_attack(attacker: Combatant, primary: Combatant, damage: float) 
 			primary.apply_stun(0.8)
 		if rng.randf() < float(run_state.get("area_attack_chance", 0.0)):
 			spawn_effect("explosion", primary.position + Vector2(0, -24))
-			for enemy in enemies.duplicate():
-				if is_instance_valid(enemy) and not enemy.dead and enemy != primary and absf(enemy.position.x - primary.position.x) <= 90.0:
-					enemy.take_damage(damage * 0.55, attacker)
+			for enemy in get_units_in_range(1, primary.position.x, 90.0, primary):
+				enemy.take_damage(damage * 0.55, attacker)
 		_try_holy_archer_multishot(attacker, primary, damage)
 	if not _is_physical_ranged(attacker) or int(run_state["split_shot"]) <= 0:
 		return
-	var candidates: Array[Combatant] = []
-	for enemy in enemies:
-		if not is_instance_valid(enemy) or enemy.dead or enemy == primary:
-			continue
-		var distance := absf(enemy.position.x - primary.position.x)
-		if distance <= 260.0:
-			candidates.append(enemy)
+	var candidates: Array[Combatant] = get_units_in_range(1, primary.position.x, 260.0, primary)
 	candidates.sort_custom(func(a: Combatant, b: Combatant): return absf(a.position.x - primary.position.x) < absf(b.position.x - primary.position.x))
 	var extra_targets := mini(int(run_state["split_shot"]), candidates.size())
 	for target_index in extra_targets:
@@ -1995,11 +2092,8 @@ func _try_holy_archer_multishot(attacker: Combatant, primary: Combatant, damage:
 		return
 	var arrow_count := rng.randi_range(3, 5)
 	play_combat_sound("bow", attacker.position)
+	var candidates: Array[Combatant] = get_units_in_range(1, attacker.position.x, attacker.attack_range + 35.0)
 	for _arrow_index in arrow_count:
-		var candidates: Array[Combatant] = []
-		for enemy in enemies:
-			if is_instance_valid(enemy) and not enemy.dead and absf(enemy.position.x - attacker.position.x) <= attacker.attack_range + 35.0:
-				candidates.append(enemy)
 		if candidates.is_empty():
 			return
 		var target: Combatant = candidates[rng.randi_range(0, candidates.size() - 1)]
@@ -2016,23 +2110,19 @@ func _try_holy_archer_multishot(attacker: Combatant, primary: Combatant, damage:
 func on_combatant_attack(attacker: Combatant, primary: Combatant, damage: float, actual_primary_damage: float = -1.0) -> void:
 	if not is_instance_valid(primary):
 		return
-	var opposing_units: Array[Combatant] = enemies if attacker.team == 0 else allies
 	var impacted: Array[Combatant] = [primary]
 	var total_damage := actual_primary_damage if actual_primary_damage >= 0.0 else damage
 	if attacker.has_trait("area_damage"):
 		var radius := float(attacker.trait_value("area_radius", 92.0))
 		radius *= get_area_radius_multiplier(attacker.team)
 		var ratio := float(attacker.trait_value("area_damage_ratio", 0.5))
-		for candidate in opposing_units.duplicate():
-			if not is_instance_valid(candidate) or candidate.dead or candidate == primary:
-				continue
-			if absf(candidate.position.x - primary.position.x) <= radius:
-				var splash_damage := damage * ratio
-				var health_before: float = maxf(0.0, candidate.hp) + candidate.shield
-				candidate.take_damage(splash_damage, attacker)
-				var health_after: float = maxf(0.0, candidate.hp) + candidate.shield
-				total_damage += maxf(0.0, health_before - health_after)
-				impacted.append(candidate)
+		for candidate in get_units_in_range(1 - attacker.team, primary.position.x, radius, primary):
+			var splash_damage := damage * ratio
+			var health_before: float = maxf(0.0, candidate.hp) + candidate.shield
+			candidate.take_damage(splash_damage, attacker)
+			var health_after: float = maxf(0.0, candidate.hp) + candidate.shield
+			total_damage += maxf(0.0, health_before - health_after)
+			impacted.append(candidate)
 		if attacker.projectile_id.is_empty():
 			spawn_effect("explosion", primary.position + Vector2(0, -24))
 	for victim in impacted:
@@ -2095,14 +2185,18 @@ func spawn_projectile(projectile_id: String, from_position: Vector2, to_position
 	var projectile_profile := content.get_projectile(projectile_id)
 	if projectile_profile.is_empty():
 		return null
+	if network_mode and network_authority:
+		network_visual_event.emit("projectile", {"id": projectile_id, "from": from_position, "to": to_position})
+	if not _is_visual_segment_visible(from_position.x, to_position.x) or _active_projectile_visuals >= _projectile_visual_limit():
+		return null
 	var projectile: CombatVisualEffect = CombatVisualEffectScript.new()
+	_active_projectile_visuals += 1
+	projectile.tree_exited.connect(_on_projectile_visual_exited)
 	add_child(projectile)
 	if str(projectile_profile.get("delivery", "projectile")) == "ground_burst":
 		projectile.setup_ground_burst(self, projectile_profile, from_position, to_position)
 	else:
 		projectile.setup_projectile(self, projectile_profile, from_position, to_position)
-	if network_mode and network_authority:
-		network_visual_event.emit("projectile", {"id": projectile_id, "from": from_position, "to": to_position})
 	return projectile
 
 
@@ -2110,11 +2204,6 @@ func spawn_effect(effect_id: String, world_position: Vector2, follow_target: Com
 	var effect_profile := content.get_effect(effect_id)
 	if effect_profile.is_empty():
 		return null
-	if duration_override > 0.0:
-		effect_profile["duration"] = duration_override
-	var effect: CombatVisualEffect = CombatVisualEffectScript.new()
-	add_child(effect)
-	effect.setup_burst(self, effect_profile, world_position, follow_target)
 	if network_mode and network_authority:
 		network_visual_event.emit("effect", {
 			"id": effect_id,
@@ -2122,7 +2211,47 @@ func spawn_effect(effect_id: String, world_position: Vector2, follow_target: Com
 			"follow_id": follow_target.network_entity_id if follow_target != null and is_instance_valid(follow_target) else 0,
 			"duration": duration_override
 		})
+	var essential := effect_id in ["holy_rain", "fear_whirlwind", "unholy_rage", "barrier", "teleport", "shield"]
+	var effect_limit := _effect_visual_limit() + (20 if essential else 0)
+	if not is_world_x_visible(world_position.x, 180.0) or _active_effect_visuals >= effect_limit:
+		return null
+	if duration_override > 0.0:
+		effect_profile["duration"] = duration_override
+	var effect: CombatVisualEffect = CombatVisualEffectScript.new()
+	_active_effect_visuals += 1
+	effect.tree_exited.connect(_on_effect_visual_exited)
+	add_child(effect)
+	effect.setup_burst(self, effect_profile, world_position, follow_target)
 	return effect
+
+
+func _projectile_visual_limit() -> int:
+	var base_limit := MOBILE_PROJECTILE_LIMIT if _mobile_runtime else DESKTOP_PROJECTILE_LIMIT
+	var count := get_active_combatant_count()
+	return roundi(base_limit * 0.60) if count >= 320 else roundi(base_limit * 0.80) if count >= 180 else base_limit
+
+
+func _effect_visual_limit() -> int:
+	var base_limit := MOBILE_EFFECT_LIMIT if _mobile_runtime else DESKTOP_EFFECT_LIMIT
+	var count := get_active_combatant_count()
+	return roundi(base_limit * 0.55) if count >= 320 else roundi(base_limit * 0.78) if count >= 180 else base_limit
+
+
+func _is_visual_segment_visible(from_x: float, to_x: float) -> bool:
+	if world_camera == null:
+		return true
+	var visible_half_width := VIEW_WIDTH / camera_zoom * 0.5 + 180.0
+	var left_edge := world_camera.position.x - visible_half_width
+	var right_edge := world_camera.position.x + visible_half_width
+	return maxf(from_x, to_x) >= left_edge and minf(from_x, to_x) <= right_edge
+
+
+func _on_projectile_visual_exited() -> void:
+	_active_projectile_visuals = maxi(0, _active_projectile_visuals - 1)
+
+
+func _on_effect_visual_exited() -> void:
+	_active_effect_visuals = maxi(0, _active_effect_visuals - 1)
 
 
 func play_combat_sound(sound_id: String, _world_position := Vector2.ZERO) -> void:
@@ -2137,13 +2266,19 @@ func play_combat_sound(sound_id: String, _world_position := Vector2.ZERO) -> voi
 	_sound_last_played[sound_id] = elapsed
 	if network_mode and network_authority:
 		network_visual_event.emit("sound", {"id": sound_id, "position": _world_position})
+	if (_world_position != Vector2.ZERO and not is_world_x_visible(_world_position.x, 220.0)) or _active_sound_players >= (10 if _mobile_runtime else 18):
+		return
 	var player := AudioStreamPlayer.new()
+	_active_sound_players += 1
 	player.stream = load(sound_path)
 	player.volume_db = -8.0
 	if AudioServer.get_bus_index("SFX") >= 0:
 		player.bus = "SFX"
 	add_child(player)
-	player.finished.connect(player.queue_free)
+	player.finished.connect(func() -> void:
+		_active_sound_players = maxi(0, _active_sound_players - 1)
+		player.queue_free()
+	)
 	player.play()
 
 
@@ -2187,20 +2322,18 @@ func trigger_self_destruct(unit: Combatant, damage: float, radius: float) -> voi
 	radius *= get_area_radius_multiplier(unit.team)
 	spawn_effect("ice_hit", unit.position + Vector2(0, -25))
 	play_combat_sound("explosion", unit.position)
-	var opposing_units: Array[Combatant] = enemies if unit.team == 0 else allies
-	for candidate in opposing_units.duplicate():
-		if is_instance_valid(candidate) and not candidate.dead and absf(candidate.position.x - center_x) <= radius:
-			candidate.take_damage(damage, unit)
-			if unit.has_trait("poison_attack") and is_instance_valid(candidate) and not candidate.dead:
-				var poison_damage := float(unit.trait_value("poison_dps", 10.0)) * (float(run_state.get("unit_poison_mult", 1.0)) if unit.team == 0 else 1.0)
-				candidate.apply_bleed(poison_damage, float(unit.trait_value("poison_duration", 5.0)) * get_control_duration_multiplier(unit))
-				spawn_effect("poison", candidate.position + Vector2(0, -20), candidate)
-			if unit.has_trait("slow_attack") and is_instance_valid(candidate) and not candidate.dead:
-				candidate.apply_slow(
-					float(unit.trait_value("slow_move_multiplier", 0.5)),
-					float(unit.trait_value("slow_attack_multiplier", 0.7)),
-					float(unit.trait_value("slow_duration", 3.0)) * get_control_duration_multiplier(unit)
-				)
+	for candidate in get_units_in_range(1 - unit.team, center_x, radius):
+		candidate.take_damage(damage, unit)
+		if unit.has_trait("poison_attack") and is_instance_valid(candidate) and not candidate.dead:
+			var poison_damage := float(unit.trait_value("poison_dps", 10.0)) * (float(run_state.get("unit_poison_mult", 1.0)) if unit.team == 0 else 1.0)
+			candidate.apply_bleed(poison_damage, float(unit.trait_value("poison_duration", 5.0)) * get_control_duration_multiplier(unit))
+			spawn_effect("poison", candidate.position + Vector2(0, -20), candidate)
+		if unit.has_trait("slow_attack") and is_instance_valid(candidate) and not candidate.dead:
+			candidate.apply_slow(
+				float(unit.trait_value("slow_move_multiplier", 0.5)),
+				float(unit.trait_value("slow_attack_multiplier", 0.7)),
+				float(unit.trait_value("slow_duration", 3.0)) * get_control_duration_multiplier(unit)
+			)
 	unit.take_damage(unit.max_hp * 10.0, null)
 
 
@@ -2210,9 +2343,8 @@ func _apply_hero_aura() -> void:
 	if (amount <= 0.0 and max_hp_ratio <= 0.0) or hero == null or not is_instance_valid(hero) or hero.dead:
 		return
 	spawn_effect("healing_domain", hero.position + Vector2(0, -18), hero)
-	for ally in allies:
-		if is_instance_valid(ally) and not ally.dead and absf(ally.position.x - hero.position.x) <= 150.0:
-			ally.heal(amount + ally.max_hp * max_hp_ratio)
+	for ally in get_units_in_range(0, hero.position.x, 150.0):
+		ally.heal(amount + ally.max_hp * max_hp_ratio)
 
 
 func _apply_network_hero_aura(team_id: int) -> void:
@@ -2225,10 +2357,8 @@ func _apply_network_hero_aura(team_id: int) -> void:
 	if amount <= 0.0 and max_hp_ratio <= 0.0:
 		return
 	spawn_effect("healing_domain", team_hero.position + Vector2(0, -18), team_hero)
-	var team_units: Array[Combatant] = allies if team_id == 0 else enemies
-	for ally in team_units:
-		if is_instance_valid(ally) and not ally.dead and absf(ally.position.x - team_hero.position.x) <= 150.0:
-			ally.heal(amount + ally.max_hp * max_hp_ratio)
+	for ally in get_units_in_range(team_id, team_hero.position.x, 150.0):
+		ally.heal(amount + ally.max_hp * max_hp_ratio)
 
 
 func _apply_castle_healing_domain() -> void:
@@ -2236,16 +2366,14 @@ func _apply_castle_healing_domain() -> void:
 	var max_hp_ratio := float(run_state.get("castle_heal_max_hp_ratio", 0.0))
 	if (amount > 0.0 or max_hp_ratio > 0.0) and left_castle != null and is_instance_valid(left_castle) and not left_castle.dead:
 		left_castle.heal(amount * 0.5 + left_castle.max_hp * max_hp_ratio)
-		for ally in allies:
-			if is_instance_valid(ally) and not ally.dead and ally != left_castle and absf(ally.position.x - left_castle.position.x) <= 285.0:
-				ally.heal(amount + ally.max_hp * max_hp_ratio)
+		for ally in get_units_in_range(0, left_castle.position.x, 285.0, left_castle):
+			ally.heal(amount + ally.max_hp * max_hp_ratio)
 		spawn_effect("healing_domain", left_castle.position + Vector2(72, -35), left_castle)
 	if right_castle != null and is_instance_valid(right_castle) and not right_castle.dead:
 		var enemy_healing := _get_enemy_healing_per_second()
 		right_castle.heal(enemy_healing)
-		for enemy in enemies:
-			if is_instance_valid(enemy) and not enemy.dead and enemy != right_castle and absf(enemy.position.x - right_castle.position.x) <= 285.0:
-				enemy.heal(enemy_healing)
+		for enemy in get_units_in_range(1, right_castle.position.x, 285.0, right_castle):
+			enemy.heal(enemy_healing)
 		if right_castle.content_id == "castle_undead":
 			spawn_effect("blight_healing", right_castle.position + Vector2(-65, -28), right_castle)
 		else:
@@ -2277,12 +2405,10 @@ func trigger_rune_explosion(center: Combatant, damage: float, source: Combatant 
 	var center_x := center.position.x
 	var source_team := source.team if is_instance_valid(source) else 0
 	var radius := 95.0 * get_area_radius_multiplier(source_team)
-	var targets: Array[Combatant] = enemies if source_team == 0 else allies
 	spawn_effect("explosion", center.position + Vector2(0, -24))
 	play_combat_sound("explosion", center.position)
-	for enemy in targets.duplicate():
-		if is_instance_valid(enemy) and not enemy.dead and absf(enemy.position.x - center_x) <= radius:
-			enemy.take_damage(damage, source if is_instance_valid(source) else hero)
+	for enemy in get_units_in_range(1 - source_team, center_x, radius):
+		enemy.take_damage(damage, source if is_instance_valid(source) else hero)
 
 
 func apply_card(card: Dictionary) -> void:
@@ -2948,9 +3074,8 @@ func _on_combatant_died(unit: Combatant, _killer) -> void:
 	else:
 		var echo_ratio := float(run_state["death_echo"])
 		if echo_ratio > 0.0:
-			for enemy in enemies.duplicate():
-				if is_instance_valid(enemy) and absf(enemy.position.x - unit.position.x) <= 90.0:
-					enemy.take_damage(unit.max_hp * echo_ratio, unit)
+			for enemy in get_units_in_range(1, unit.position.x, 90.0):
+				enemy.take_damage(unit.max_hp * echo_ratio, unit)
 		var revive_chance := float(run_state["immortal_chance"])
 		if unit.kind != "hero" and not unit.revived_once and rng.randf() < revive_chance and population_current + unit.population <= get_population_cap():
 			var definition := content.get_unit(unit.content_id)

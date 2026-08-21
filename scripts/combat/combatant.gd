@@ -50,6 +50,7 @@ var max_shield := 0.0
 var bleed_dps := 0.0
 var bleed_time := 0.0
 var bleed_max_hp_ratio := 0.0
+var bleed_tick_accumulator := 0.0
 var invulnerable_remaining := 0.0
 var stun_time := 0.0
 var move_slow_time := 0.0
@@ -71,6 +72,9 @@ var grievous_wounds_ratio := 0.0
 var _label: Label
 var _art: OriginalSpriteAnimator
 var _pending_attack_target: Combatant
+var _cached_target: Combatant
+var _target_refresh_remaining := 0.0
+var _lod_check_remaining := 0.0
 var _grievous_icon_texture: Texture2D
 
 
@@ -111,6 +115,8 @@ func setup(definition: Dictionary, battle_ref, team_id: int, spawn_position: Vec
 	stealth_active = has_trait("stealth")
 	manual_control = bool(definition.get("manual_control", false))
 	position = spawn_position
+	_target_refresh_remaining = float(get_instance_id() % 17) * 0.006
+	_lod_check_remaining = float(get_instance_id() % 11) * 0.03
 	var grievous_icon_path := "res://assets_local/original/assets/eff/buff_effect.png"
 	if ResourceLoader.exists(grievous_icon_path):
 		_grievous_icon_texture = load(grievous_icon_path) as Texture2D
@@ -179,9 +185,14 @@ func _process(delta: float) -> void:
 	spawn_protection_remaining = maxf(0.0, spawn_protection_remaining - delta)
 	invulnerable_remaining = maxf(0.0, invulnerable_remaining - delta)
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
+	_target_refresh_remaining -= delta
+	_lod_check_remaining -= delta
+	if _lod_check_remaining <= 0.0:
+		_lod_check_remaining = 0.35
+		if _label != null:
+			_label.visible = battle.should_show_unit_label(self)
 	if grievous_wounds_remaining > 0.0:
 		grievous_wounds_remaining = maxf(0.0, grievous_wounds_remaining - delta)
-		queue_redraw()
 		if grievous_wounds_remaining <= 0.0:
 			grievous_wounds_ratio = 0.0
 			queue_redraw()
@@ -212,16 +223,22 @@ func _process(delta: float) -> void:
 			for _cast in battle.get_special_cast_count(self):
 				battle.summon_from_unit(self, str(trait_value("summon_id", "manaelemental")))
 	if bleed_time > 0.0:
-		bleed_time -= delta
-		take_damage((bleed_dps + max_hp * bleed_max_hp_ratio) * delta, null)
-		if dead:
-			return
+		var active_bleed_delta := minf(delta, bleed_time)
+		bleed_time = maxf(0.0, bleed_time - delta)
+		bleed_tick_accumulator += active_bleed_delta
+		if bleed_tick_accumulator >= 0.20 or bleed_time <= 0.0:
+			take_damage((bleed_dps + max_hp * bleed_max_hp_ratio) * bleed_tick_accumulator, null)
+			bleed_tick_accumulator = 0.0
+			if dead:
+				return
+		if bleed_time <= 0.0:
+			bleed_dps = 0.0
+			bleed_max_hp_ratio = 0.0
 	if stun_time > 0.0:
 		stun_time = maxf(0.0, stun_time - delta)
 		_pending_attack_target = null
 		attack_release_remaining = 0.0
 		_play_animation("stand")
-		queue_redraw()
 		return
 	if attack_release_remaining > 0.0:
 		attack_release_remaining = maxf(0.0, attack_release_remaining - delta)
@@ -266,7 +283,11 @@ func _process(delta: float) -> void:
 			battle.play_combat_sound("heal", injured_ally.position)
 			return
 
-	var target: Combatant = battle.find_target(self)
+	var target: Combatant = _cached_target
+	if _target_refresh_remaining <= 0.0 or target == null or not is_instance_valid(target) or target.dead or not target.is_targetable_by(self):
+		target = battle.find_target(self)
+		_cached_target = target
+		_target_refresh_remaining = battle.get_target_refresh_interval()
 	if target == null:
 		_play_animation("stand")
 		return

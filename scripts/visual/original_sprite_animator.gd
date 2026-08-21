@@ -1,6 +1,8 @@
 class_name OriginalSpriteAnimator
 extends Node2D
 
+static var _metadata_cache: Dictionary = {}
+
 var _texture: Texture2D
 var _animations: Dictionary = {}
 var _part_sprites: Array[Sprite2D] = []
@@ -17,13 +19,20 @@ var _flipped_parts_y: Dictionary = {}
 var _part_offset_overrides: Dictionary = {}
 var _additive_material: CanvasItemMaterial
 var _all_additive := false
+var _visual_update_accumulator := 0.0
+var _visibility_check_remaining := 0.0
+var _visually_active := true
 
 
 func setup(texture_path: String, metadata_path: String, visual_scale: float = 1.0, initial_animation: String = "stand", additive_blend: bool = false) -> bool:
 	if not ResourceLoader.exists(texture_path) or not FileAccess.file_exists(metadata_path):
 		return false
 	_texture = load(texture_path)
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(metadata_path))
+	var parsed = _metadata_cache.get(metadata_path)
+	if parsed == null:
+		parsed = JSON.parse_string(FileAccess.get_file_as_string(metadata_path))
+		if parsed is Dictionary:
+			_metadata_cache[metadata_path] = parsed
 	if parsed is not Dictionary or not parsed.has("animations"):
 		return false
 	for animation in parsed["animations"]:
@@ -109,25 +118,37 @@ func _process(delta: float) -> void:
 		_elapsed = fmod(_elapsed, _duration)
 	else:
 		_elapsed = minf(_elapsed, _duration)
+	_visibility_check_remaining -= delta
+	if _visibility_check_remaining <= 0.0:
+		_visibility_check_remaining = 0.20
+		var parent_node := get_parent()
+		if parent_node is Combatant and parent_node.battle != null:
+			_visually_active = parent_node.battle.is_world_x_visible(parent_node.position.x, 180.0)
+		else:
+			_visually_active = true
+	if not _visually_active:
+		return
+	_visual_update_accumulator += delta
+	var update_step := 0.0
+	var animation_parent := get_parent()
+	if animation_parent is Combatant and animation_parent.battle != null:
+		update_step = animation_parent.battle.get_unit_animation_step()
+	if update_step > 0.0 and _visual_update_accumulator < update_step:
+		return
+	_visual_update_accumulator = 0.0
 	_update_parts()
 
 
 func _rebuild_parts() -> void:
-	for sprite in _part_sprites:
-		sprite.queue_free()
-	_part_sprites.clear()
-	for index in _parts.size():
+	while _part_sprites.size() < _parts.size():
 		var sprite := Sprite2D.new()
 		sprite.texture = _texture
 		sprite.region_enabled = true
 		sprite.centered = true
-		sprite.z_index = index
-		var part: Dictionary = _parts[index]
-		if _all_additive or int(part.get("origin_y", 0)) == 1:
-			_ensure_additive_material()
-			sprite.material = _additive_material
 		add_child(sprite)
 		_part_sprites.append(sprite)
+	for index in _part_sprites.size():
+		_part_sprites[index].visible = index < _parts.size()
 
 
 func _update_parts() -> void:
@@ -136,6 +157,11 @@ func _update_parts() -> void:
 		var part: Dictionary = _parts[index]
 		var frames: Array = part.get("frames", [])
 		var sprite := _part_sprites[index]
+		if _all_additive or int(part.get("origin_y", 0)) == 1:
+			_ensure_additive_material()
+			sprite.material = _additive_material
+		else:
+			sprite.material = null
 		if _hidden_parts.has(str(part.get("name", ""))):
 			sprite.visible = false
 			continue
