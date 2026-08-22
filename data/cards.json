@@ -311,7 +311,7 @@
       "max_stacks": 5,
       "weight": 2.0,
       "art": "res://assets_local/original/assets/card/cardimg_largebarrier.png",
-      "effects": [{"stat": "castle_wall_stage_bonus", "value": 250, "final_value": 600}]
+      "effects": [{"stat": "castle_wall_stage_bonus", "value": 500, "final_value": 1200}]
     },
     {
       "id": "castle_healing_domain",

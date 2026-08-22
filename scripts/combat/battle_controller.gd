@@ -45,7 +45,7 @@ const BARRACKS_MAX_HP := 500.0
 const BARRACKS_WAVE_INTERVAL := 15.0
 const BARRACKS_RESTORE_SECONDS := 60.0
 const CASTLE_WALL_RESTORE_SECONDS := 30.0
-const CASTLE_WALL_BASE_HP := 1200.0
+const CASTLE_WALL_BASE_HP := 2400.0
 const TOWER_MAX_HP := 3000.0
 const TOWER_ATTACK_DAMAGE := 190.0
 const TOWER_ATTACK_INTERVAL := 2.0
@@ -1196,21 +1196,35 @@ func _replace_lane_structures_for_selected_hero() -> void:
 	right_castle_wall = null
 	_spawn_lane_structures()
 
+func _castle_wall_stage_for_team(team_id: int) -> int:
+	if network_mode:
+		var stages: Dictionary = network_team_card_stages.get(team_id, {})
+		return mini(5, int(stages.get("castle_wall_stage_bonus", 0)))
+	return mini(5, castle_wall_stage)
 
-func _castle_wall_definition(team_id: int) -> Dictionary:
+
+func _castle_wall_max_hp(stage: int) -> float:
+	var capped_stage := clampi(stage, 0, 5)
+	var regular_upgrades := mini(maxi(capped_stage - 1, 0), 3)
+	var final_upgrade := 1200.0 if capped_stage >= 5 else 0.0
+	return CASTLE_WALL_BASE_HP + float(regular_upgrades) * 500.0 + final_upgrade
+
+
+func _castle_wall_definition(team_id: int, stage_override: int = -1) -> Dictionary:
+	var wall_stage := _castle_wall_stage_for_team(team_id) if stage_override < 0 else mini(5, stage_override)
 	return {
 		"id": "castle_wall_%d" % team_id, "kind": "wall", "name": GameLocalization.text("城堡防御墙"),
-		"hp": CASTLE_WALL_BASE_HP + maxf(0.0, float(castle_wall_stage - 1) * 250.0),
-		"damage": 0.0, "armor": 20.0, "magic_resistance": 20.0, "range": 0.0,
+		"hp": _castle_wall_max_hp(wall_stage),
+		"damage": 0.0, "armor": 40.0, "magic_resistance": 40.0, "range": 0.0,
 		"interval": 10.0, "speed": 0.0, "score": 0, "population": 0, "can_move": false,
 		"sprite": "res://assets_local/original/assets/obj/Manabarrier.png",
 		"sprite_data": "res://assets_local/original/assets/obj/Manabarrier.sprite.json",
 		"visual_scale": 0.86, "visual_offset_y": 34.0,
 		"traits": ["knockback_resist", "stun_immune"], "trait_values": {}
 	}
-func _spawn_castle_wall(team_id: int) -> Combatant:
+func _spawn_castle_wall(team_id: int, stage_override: int = -1) -> Combatant:
 	var x := 245.0 if team_id == 0 else WORLD_WIDTH - 245.0
-	return _spawn_definition(_castle_wall_definition(team_id), team_id, Vector2(x, 410))
+	return _spawn_definition(_castle_wall_definition(team_id, stage_override), team_id, Vector2(x, 410))
 
 
 func _update_castle_walls(delta: float) -> void:
@@ -2858,7 +2872,7 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 			"castle_wall_stage_bonus":
 				var team_wall: Combatant = left_castle_wall if team_id == 0 else right_castle_wall
 				if not is_instance_valid(team_wall):
-					team_wall = _spawn_castle_wall(team_id)
+					team_wall = _spawn_castle_wall(team_id, stage)
 					if team_id == 0: left_castle_wall = team_wall
 					else: right_castle_wall = team_wall
 				else:
