@@ -1200,7 +1200,7 @@ func _replace_lane_structures_for_selected_hero() -> void:
 func _castle_wall_definition(team_id: int) -> Dictionary:
 	return {
 		"id": "castle_wall_%d" % team_id, "kind": "wall", "name": GameLocalization.text("城堡防御墙"),
-		"hp": CASTLE_WALL_BASE_HP + maxf(0.0, float(castle_wall_stage - 1) * 250.0),
+		"hp": CASTLE_WALL_BASE_HP + _castle_wall_bonus_for_stage(castle_wall_stage),
 		"damage": 0.0, "armor": 20.0, "magic_resistance": 20.0, "range": 0.0,
 		"interval": 10.0, "speed": 0.0, "score": 0, "population": 0, "can_move": false,
 		"sprite": "res://assets_local/original/assets/obj/Manabarrier.png",
@@ -1208,6 +1208,10 @@ func _castle_wall_definition(team_id: int) -> Dictionary:
 		"visual_scale": 0.86, "visual_offset_y": 34.0,
 		"traits": ["knockback_resist", "stun_immune"], "trait_values": {}
 	}
+
+
+func _castle_wall_bonus_for_stage(stage: int) -> float:
+	return float(mini(stage, 4)) * 250.0 + (600.0 if stage >= 5 else 0.0)
 
 
 func _spawn_castle_wall(team_id: int) -> Combatant:
@@ -2591,8 +2595,10 @@ func apply_card(card: Dictionary) -> void:
 				left_castle_wall_restore_remaining = 0.0
 				left_castle_wall = _spawn_castle_wall(0)
 			else:
-				left_castle_wall.max_hp += wall_bonus
-				left_castle_wall.hp += wall_bonus
+				var target_wall_hp := CASTLE_WALL_BASE_HP + _castle_wall_bonus_for_stage(castle_wall_stage)
+				var applied_bonus := maxf(0.0, target_wall_hp - left_castle_wall.max_hp)
+				left_castle_wall.max_hp += applied_bonus
+				left_castle_wall.hp += applied_bonus
 				left_castle_wall.queue_redraw()
 			spawn_effect("barrier", left_castle_wall.position + Vector2(0, -55), left_castle_wall)
 			battle_message.emit(GameLocalization.text("城堡防御墙 %d/5：耐久 +%d") % [castle_wall_stage, roundi(wall_bonus)])
@@ -2863,10 +2869,10 @@ func apply_network_card(team_id: int, card: Dictionary) -> bool:
 					team_wall = _spawn_castle_wall(team_id)
 					if team_id == 0: left_castle_wall = team_wall
 					else: right_castle_wall = team_wall
-				else:
-					var wall_bonus := float(effect.get("final_value", value)) if stage >= 5 else value
-					team_wall.max_hp += wall_bonus
-					team_wall.hp += wall_bonus
+				var target_wall_hp := CASTLE_WALL_BASE_HP + _castle_wall_bonus_for_stage(stage)
+				var wall_bonus := maxf(0.0, target_wall_hp - team_wall.max_hp)
+				team_wall.max_hp += wall_bonus
+				team_wall.hp += wall_bonus
 				continue
 			"healing_domain_stage_bonus":
 				state["castle_heal_max_hp_ratio"] = float(state.get("castle_heal_max_hp_ratio", 0.0)) + (float(effect.get("final_value", value)) if stage >= 5 else value)

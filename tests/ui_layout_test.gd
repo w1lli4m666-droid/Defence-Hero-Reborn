@@ -138,6 +138,7 @@ func _run() -> void:
 	_assert(tabs.get_child_count() == 3 and tabs.get_children().all(func(button): return button is Button and not button.text.is_empty() and button.custom_minimum_size.y >= 60.0), "Market tabs should show icon-and-text labels with a larger touch height")
 	var market_refresh_button: Button = main_scene.meta_overlay.market_refresh_button
 	_assert(market_refresh_button.text.is_empty() and market_refresh_button.icon.resource_path.ends_with("ui_refresh.svg") and market_refresh_button.custom_minimum_size.y == 60.0, "Market refresh should be an icon-only SVG aligned to the tab height")
+	_assert(main_scene.meta_overlay.refresh_cost_label.text == str(main_scene.meta_progression.get_shop_refresh_cost()) and main_scene.meta_overlay.refresh_cost_label.get_parent().get_child(0) is TextureRect, "Shop and black-market refresh should show a gold icon and the current cost to the left")
 	_assert(absf(market_refresh_button.global_position.y - (tabs.get_child(0) as Button).global_position.y) < 1.0, "Market refresh should share the same vertical row as the tabs")
 	var shop_content_count := content_box.get_child_count()
 	main_scene.meta_overlay._show_purchase_toast({}, "Merged into ★★")

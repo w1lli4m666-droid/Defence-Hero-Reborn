@@ -19,6 +19,9 @@ var content_box: VBoxContainer
 var card_scroll: ScrollContainer
 var tab_buttons: HBoxContainer
 var market_refresh_button: Button
+var refresh_balance_spacer: Control
+var refresh_controls: HBoxContainer
+var refresh_cost_label: Label
 var purchase_toast: PanelContainer
 var purchase_toast_label: Label
 var purchase_toast_tween: Tween
@@ -120,9 +123,9 @@ func _build_ui() -> void:
 	var tab_row := HBoxContainer.new()
 	tab_row.name = "MarketTabRow"
 	root_box.add_child(tab_row)
-	var left_balance := Control.new()
-	left_balance.custom_minimum_size.x = 60.0
-	tab_row.add_child(left_balance)
+	refresh_balance_spacer = Control.new()
+	refresh_balance_spacer.custom_minimum_size.x = 142.0
+	tab_row.add_child(refresh_balance_spacer)
 	var tab_center := CenterContainer.new()
 	tab_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tab_row.add_child(tab_center)
@@ -146,6 +149,32 @@ func _build_ui() -> void:
 			button.icon = load(tab_data[2])
 		button.pressed.connect(_switch_tab.bind(tab_data[0]))
 		tab_buttons.add_child(button)
+	refresh_controls = HBoxContainer.new()
+	refresh_controls.custom_minimum_size.x = 142.0
+	refresh_controls.alignment = BoxContainer.ALIGNMENT_END
+	refresh_controls.add_theme_constant_override("separation", 4)
+	tab_row.add_child(refresh_controls)
+	var refresh_cost := HBoxContainer.new()
+	refresh_cost.alignment = BoxContainer.ALIGNMENT_END
+	refresh_cost.add_theme_constant_override("separation", 4)
+	refresh_cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	refresh_controls.add_child(refresh_cost)
+	var refresh_gold_icon := TextureRect.new()
+	refresh_gold_icon.texture = load("res://assets_local/original/assets/card/cardicon_gold.png")
+	refresh_gold_icon.custom_minimum_size = Vector2(28, 28)
+	refresh_gold_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	refresh_gold_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	refresh_gold_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	refresh_cost.add_child(refresh_gold_icon)
+	refresh_cost_label = Label.new()
+	refresh_cost_label.text = "0"
+	refresh_cost_label.custom_minimum_size.x = 42.0
+	refresh_cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	refresh_cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	refresh_cost_label.add_theme_font_size_override("font_size", 18)
+	refresh_cost_label.add_theme_color_override("font_color", Color("ffe09a"))
+	refresh_cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	refresh_cost.add_child(refresh_cost_label)
 	market_refresh_button = Button.new()
 	market_refresh_button.name = "MarketRefreshButton"
 	market_refresh_button.text = ""
@@ -155,7 +184,7 @@ func _build_ui() -> void:
 	market_refresh_button.add_theme_constant_override("icon_max_width", 52)
 	market_refresh_button.flat = true
 	market_refresh_button.pressed.connect(_refresh_current_market)
-	tab_row.add_child(market_refresh_button)
+	refresh_controls.add_child(market_refresh_button)
 
 	card_scroll = ScrollContainer.new()
 	card_scroll.name = "MarketCardScroll"
@@ -347,10 +376,14 @@ func _update_background() -> void:
 
 
 func _update_market_refresh_button() -> void:
-	market_refresh_button.visible = current_tab in ["shop", "black"]
-	if not market_refresh_button.visible:
+	var refresh_visible := current_tab in ["shop", "black"]
+	refresh_controls.visible = refresh_visible
+	refresh_balance_spacer.visible = refresh_visible
+	market_refresh_button.visible = refresh_visible
+	if not refresh_visible:
 		return
 	var cost := progression.get_black_refresh_cost() if current_tab == "black" else progression.get_shop_refresh_cost()
+	refresh_cost_label.text = str(cost)
 	market_refresh_button.tooltip_text = "%s · %s %d" % [GameLocalization.text("刷新"), GameLocalization.text("金币"), cost]
 
 
