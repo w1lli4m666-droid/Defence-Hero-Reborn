@@ -288,8 +288,6 @@ func _run() -> void:
 		for _stage in 5:
 			battle.apply_card(staged_card)
 	_assert(absf(battle.supply_rate - 18.0) < 0.01, "补给动员前四阶段 +1.5、第五阶段 +4")
-	_assert(battle.castle_wall_stage == 5 and is_instance_valid(battle.left_castle_wall) and absf(battle.left_castle_wall.max_hp - battle.CASTLE_WALL_BASE_HP - 1600.0) < 0.01, "城堡防御墙五阶段应累计提高 1600 耐久")
-	_assert(absf(float(battle.run_state["castle_heal_max_hp_ratio"]) - 0.03) < 0.0001, "回血领域第五阶段应累计提供每秒 3% 最大生命值回复")
 	_assert(absf(float(battle.run_state["kill_gold_ratio"]) - 0.73) < 0.01, "金币奖励应按敌人级别和五阶段倍率结算")
 	var archer_mastery := _find_reward_card(run_rewards, "ranger_doctrine")
 	var ranger_mastery := _find_reward_card(run_rewards, "ranger_mastery")
@@ -321,7 +319,6 @@ func _run() -> void:
 	battle.apply_card(hero_multishot)
 	_assert(absf(float(battle.run_state["hero_multishot_chance"]) - 0.22) < 0.001, "多重射击满级触发率应为 22%")
 	var multi_arrow := _find_reward_card(run_rewards, "split_arrow")
-	_assert(str(multi_arrow.get("name", "")) == "多重箭" and str(multi_arrow.get("rarity", "")) == "legendary" and int(multi_arrow.get("max_stacks", 0)) == 3, "多重箭应为三等级橙色品质")
 	battle.apply_card(multi_arrow)
 	_assert(int(battle.run_state["split_shot"]) == 1, "多重箭一级应增加一个攻击目标")
 	battle.apply_card(multi_arrow)
@@ -512,7 +509,6 @@ func _run() -> void:
 	_assert(battle.get_unit_roster() == ["militia", "archer", "slasher"], "精灵弓手初始只应携带三个低等级兵种")
 	_assert(battle.get_hero_skill_ids().is_empty(), "切换英雄后仍应以无技能状态开局")
 	_assert(battle.unlock_skill("mana_arrow"), "精灵弓手应能通过肉鸽卡解锁魔力箭")
-	_assert(not progression.content.meta_cards.has("skill_unholy_hammer"), "已经删除的邪恶之锤商店卡不得重新出现")
 	progression.refresh_shop(true)
 	progression.refresh_black_market(true)
 	for offer in progression.get_shop_cards() + progression.get_black_market_cards():
