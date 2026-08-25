@@ -27,7 +27,7 @@
       "projectile": "holy_arrow",
       "flipped_parts_y": ["parts101"],
       "part_offset_overrides": {"parts23":{"x":0,"y":-6}},
-      "animation_part_offset_overrides": {"stand":{"parts23":{"x":0,"y":-30}}},
+      "animation_part_offset_overrides": {"stand":{"parts23":{"x":0,"y":24}}},
       "unit_roster": ["militia", "archer", "slasher"],
       "skills": ["side_step", "mana_arrow", "holy_rain", "tree_of_life", "snapshot", "multi_arrow", "archery_training", "special_arrow", "explosive_arrow", "eagle_eye"]
     }

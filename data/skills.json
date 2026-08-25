@@ -19,7 +19,7 @@
     {"id":"snapshot","name":"连续射击","owner":"holy_archer","kind":"active","cooldown":5.0,"mechanic":"rapid_shot","shots":5,"damage_multiplier":0.65,"icon":"res://assets_local/original/assets/card/cardimg_snapshot.png","cast_animation":"skill5_snapshot","cast_duration":1.0,"cast_sound":"bow","description":"快速向最近敌人连续射击。"},
     {"id":"multi_arrow","name":"多重射击","owner":"holy_archer","kind":"passive","mechanic":"hero_multishot","description":"普通攻击有几率随机额外射出 3—5 支箭矢。"},
     {"id":"archery_training","name":"弓术精通","owner":"holy_archer","kind":"passive","mechanic":"hero_damage","description":"永久提高英雄攻击力。"},
-    {"id":"special_arrow","name":"强力一击","owner":"holy_archer","kind":"passive","mechanic":"strong_shot","description":"攻击有概率击飞并眩晕敌人。"},
+    {"id":"special_arrow","name":"强力一击","owner":"holy_archer","kind":"passive","mechanic":"strong_shot","description":"攻击有概率击退并眩晕非建筑敌人。"},
     {"id":"explosive_arrow","name":"爆裂箭","owner":"holy_archer","kind":"passive","mechanic":"area_attack","description":"攻击有概率对目标附近造成范围伤害。"},
     {"id":"eagle_eye","name":"鹰眼","owner":"holy_archer","kind":"passive","mechanic":"range_bonus","description":"英雄射程增加 50/100/150。"}
   ]

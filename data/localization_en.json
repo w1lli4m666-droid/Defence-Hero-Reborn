@@ -34,7 +34,7 @@
     "snapshot": {"name": "Rapid Shot", "description": "Rapidly fire several arrows at the nearest enemy."},
     "multi_arrow": {"name": "Multishot", "description": "Basic attacks may fire three to five additional arrows."},
     "archery_training": {"name": "Archery Mastery", "description": "Permanently increases the hero's attack damage."},
-    "special_arrow": {"name": "Power Shot", "description": "Attacks may knock back and stun the enemy."},
+    "special_arrow": {"name": "Power Shot", "description": "Attacks may knock back and stun non-structure enemies."},
     "explosive_arrow": {"name": "Explosive Arrow", "description": "Attacks may damage enemies around the target."},
     "eagle_eye": {"name": "Eagle Eye", "description": "Increases hero attack range by 50/100/150."}
   },
@@ -97,7 +97,7 @@
     "unlock_snapshot":{"name":"Rapid Shot","description":"Unlock five rapid shots at the nearest enemy."},
     "multi_arrow_card":{"name":"Multishot","description":"Holy Archer basic attacks have an 8%/14%/22% chance to fire three to five extra arrows."},
     "archery_training_card":{"name":"Archery Mastery","description":"Increase hero damage by 30%/60%/100%."},
-    "special_arrow_card":{"name":"Power Shot","description":"Hero attacks gain a 20%/40%/60% chance to knock back and stun."},
+    "special_arrow_card":{"name":"Power Shot","description":"Hero attacks gain a 20%/40%/60% chance to knock back and stun non-structure enemies."},
     "explosive_arrow_card":{"name":"Explosive Arrow","description":"Hero attacks gain a 30%/40%/60% chance to deal area damage."},
     "eagle_eye_card":{"name":"Eagle Eye","description":"Increase hero attack range by 50/100/150."}
   },

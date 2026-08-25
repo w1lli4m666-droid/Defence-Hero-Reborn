@@ -47,6 +47,12 @@ func _run() -> void:
 	_assert(absf(battle.hero.attack_cooldown - battle.hero.attack_interval / 6.0) < 0.001, "max Quick Hammer must deliver the full 500% dark-paladin attack-speed bonus")
 	_assert(battle.hero.attack_animation_time <= 0.081 and absf(battle.hero._art.get_effective_duration() - battle.hero.attack_animation_time) < 0.001, "max Quick Hammer must visibly compress the complete hammer attack animation")
 	battle.run_state["hero_attack_speed_mult"] = 1.0
+	battle.run_state["strong_shot_chance"] = 1.0
+	var enemy_tower: Combatant = battle.right_towers[0]
+	var enemy_tower_x := enemy_tower.position.x
+	battle.on_friendly_attack(battle.hero, enemy_tower, battle.hero.base_damage)
+	_assert(is_equal_approx(enemy_tower.position.x, enemy_tower_x) and enemy_tower.stun_time <= 0.0, "Power Shot must not knock back or stun towers and other structures")
+	battle.run_state["strong_shot_chance"] = 0.0
 
 	var priest: Combatant = battle._spawn("priest", 0, Vector2(680, 390))
 	var wounded: Combatant = battle._spawn("militia", 0, Vector2(710, 390))

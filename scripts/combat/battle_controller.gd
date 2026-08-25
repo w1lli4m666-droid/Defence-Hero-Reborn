@@ -2077,7 +2077,7 @@ func get_melee_reflect_ratio(unit: Combatant) -> float:
 
 func on_friendly_attack(attacker: Combatant, primary: Combatant, damage: float) -> void:
 	if attacker.kind == "hero":
-		if rng.randf() < float(run_state.get("strong_shot_chance", 0.0)) and is_instance_valid(primary) and not primary.dead:
+		if is_instance_valid(primary) and not primary.dead and primary.kind not in ["castle", "tower", "barracks", "wall"] and rng.randf() < float(run_state.get("strong_shot_chance", 0.0)):
 			primary.position.x = minf(WORLD_WIDTH - 120.0, primary.position.x + 55.0)
 			primary.apply_stun(0.8)
 		if rng.randf() < float(run_state.get("area_attack_chance", 0.0)):
