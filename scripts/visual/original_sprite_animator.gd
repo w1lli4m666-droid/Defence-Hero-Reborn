@@ -90,6 +90,21 @@ func set_animation_part_offset_overrides(overrides: Dictionary) -> void:
 	_update_parts()
 
 
+func _resolved_part_override(overrides: Dictionary, part_name: String, region: Dictionary) -> Dictionary:
+	var resolved: Dictionary = overrides.get(part_name, {}).duplicate(true)
+	var region_key := "%s@%d,%d,%d,%d" % [
+		part_name,
+		int(region.get("x", 0)),
+		int(region.get("y", 0)),
+		int(region.get("width", 0)),
+		int(region.get("height", 0))
+	]
+	var region_override: Dictionary = overrides.get(region_key, {})
+	for key in region_override:
+		resolved[key] = region_override[key]
+	return resolved
+
+
 func _ensure_additive_material() -> void:
 	if _additive_material == null:
 		_additive_material = CanvasItemMaterial.new()
@@ -201,12 +216,13 @@ func _update_parts() -> void:
 		# Convert Cocos2d's upward-positive part coordinates to Godot without
 		# flipping the atlas pixels themselves.
 		sprite.position = Vector2(float(offset.get("x", 0.0)), -float(offset.get("y", 0.0)))
-		var position_override: Dictionary = _part_offset_overrides.get(str(part.get("name", "")), {})
+		var part_name := str(part.get("name", ""))
+		var position_override := _resolved_part_override(_part_offset_overrides, part_name, region)
 		sprite.position += Vector2(float(position_override.get("x", 0.0)), float(position_override.get("y", 0.0)))
 		var animation_overrides: Dictionary = _animation_part_offset_overrides.get(_animation_name, {})
-		var animation_position_override: Dictionary = animation_overrides.get(str(part.get("name", "")), {})
+		var animation_position_override := _resolved_part_override(animation_overrides, part_name, region)
 		sprite.position += Vector2(float(animation_position_override.get("x", 0.0)), float(animation_position_override.get("y", 0.0)))
-		sprite.rotation_degrees = -float(frame.get("rotation", 0.0))
+		sprite.rotation_degrees = -float(frame.get("rotation", 0.0)) + float(position_override.get("rotation", 0.0)) + float(animation_position_override.get("rotation", 0.0))
 		sprite.z_index = int(part.get("origin_x", index))
 		var frame_scale: Dictionary = frame.get("scale", {})
 		var part_scale_x := -1.0 if _flipped_parts_x.has(str(part.get("name", ""))) else 1.0

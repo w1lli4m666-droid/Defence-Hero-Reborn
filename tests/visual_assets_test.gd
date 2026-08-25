@@ -141,8 +141,23 @@ func _run() -> void:
 	var lower_bow_offset: Dictionary = battle.hero._art._part_offset_overrides.get("parts23", {})
 	_assert(float(lower_bow_offset.get("y", 0.0)) <= -6.0, "holy archer lower bow limb should be rejoined to the grip with the APK-frame offset correction")
 	var stand_bow_offsets: Dictionary = battle.hero._art._animation_part_offset_overrides.get("stand", {})
-	var stand_lower_bow_offset := float(stand_bow_offsets.get("parts23", {}).get("y", 0.0))
-	_assert(is_equal_approx(float(lower_bow_offset.get("y", 0.0)) + stand_lower_bow_offset, 18.0), "holy archer's relaxed lower bow limb must sit below her grip and point down-right without shifting drawn-bow frames")
+	var stand_upper_bow_offset: Dictionary = stand_bow_offsets.get("parts22@179,4,26,68", {})
+	var stand_lower_bow_offset: Dictionary = stand_bow_offsets.get("parts23@180,75,46,52", {})
+	_assert(is_equal_approx(float(stand_upper_bow_offset.get("rotation", 0.0)), -32.0) and is_equal_approx(float(stand_lower_bow_offset.get("rotation", 0.0)), -23.0), "holy archer's relaxed bow must cancel individual part rotations before the complete screenshot assembly is mirrored")
+	battle.hero._art.play("stand", true, true)
+	var upper_bow_index := -1
+	var lower_bow_index := -1
+	for bow_part_index in battle.hero._art._parts.size():
+		var bow_part: Dictionary = battle.hero._art._parts[bow_part_index]
+		var bow_part_name := str(bow_part.get("name", ""))
+		var bow_frames: Array = bow_part.get("frames", [])
+		var bow_region: Dictionary = bow_frames[0].get("region", {}) if not bow_frames.is_empty() else {}
+		if bow_part_name == "parts22" and int(bow_region.get("x", 0)) == 179: upper_bow_index = bow_part_index
+		if bow_part_name == "parts23" and int(bow_region.get("x", 0)) == 180: lower_bow_index = bow_part_index
+	var upper_bow_sprite: Sprite2D = battle.hero._art._part_sprites[upper_bow_index]
+	var lower_bow_sprite: Sprite2D = battle.hero._art._part_sprites[lower_bow_index]
+	var visible_bow_center_delta := (lower_bow_sprite.position + lower_bow_sprite.offset) - (upper_bow_sprite.position + upper_bow_sprite.offset)
+	_assert(upper_bow_index >= 0 and lower_bow_index >= 0 and visible_bow_center_delta.distance_to(Vector2(11.0, 63.0)) <= 0.05 and is_zero_approx(upper_bow_sprite.rotation_degrees) and is_zero_approx(lower_bow_sprite.rotation_degrees) and battle.hero._art.scale.x < 0.0, "holy archer idle bow must use the screenshot's visible two-texture layout and mirror it once as a whole at the idle-bow position")
 	var holy_count_before := battle.get_children().filter(func(child): return child is CombatVisualEffect and str(child.profile.get("id", "")) == "holy_arrow").size()
 	battle.hero._attack(enemy)
 	_assert(battle.hero._art._animation_name == "attack" and battle.hero.attack_release_remaining > 0.0, "holy archer must visibly draw her bow before releasing")
