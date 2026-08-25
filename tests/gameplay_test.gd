@@ -89,6 +89,9 @@ func _run() -> void:
 	var enemy_count_before_wave := battle.enemies.size()
 	_assert(battle._spawn_barracks_wave(0) == 6 and battle._spawn_barracks_wave(1) == 6, "存活兵营每 15 秒必须各生成 3 近战与 3 远程兵")
 	_assert(battle.allies.size() == ally_count_before_wave + 6 and battle.enemies.size() == enemy_count_before_wave + 6, "兵营波次必须真正加入双方战场")
+	var right_barracks_wave: Array = battle.enemies.slice(enemy_count_before_wave)
+	_assert(right_barracks_wave.filter(func(unit): return unit.content_id == "zombie").size() == 3, "右侧兵营每波必须派出三个僵尸近战兵")
+	_assert(right_barracks_wave.filter(func(unit): return unit.content_id == "bugfiend").size() == 3, "右侧兵营每波必须派出三个毒液甲虫远程兵")
 	var enemy_barracks_units: Array = battle.enemies.filter(func(unit): return unit.kind not in ["castle", "tower", "barracks"] and absf(unit.position.x - battle.right_barracks.position.x) < 120.0 and unit.spawn_protection_remaining > 1.4)
 	_assert(enemy_barracks_units.size() >= 6, "敌方兵营自动兵仍须从兵营附近出生并获得短暂保护")
 	var destroyed_barracks := battle.right_barracks

@@ -157,7 +157,8 @@ func _collect_full_state() -> Array:
 			"animation": animation_state[0],
 			"animation_serial": animation_state[1],
 			"facing_right": animation_state[2],
-			"animation_loop": animation_state[3]
+			"animation_loop": animation_state[3],
+			"animation_duration": animation_state[4]
 		})
 	return state
 
@@ -169,7 +170,7 @@ func _collect_entity_state() -> Array:
 		state.append([
 			unit.network_entity_id, unit.position.x, unit.position.y, unit.hp, unit.shield,
 			unit.spawn_protection_remaining, animation_state[0], animation_state[1],
-			animation_state[2], animation_state[3]
+			animation_state[2], animation_state[3], animation_state[4]
 		])
 	return state
 
@@ -292,7 +293,8 @@ func _receive_entity_state(entities: Array) -> void:
 		unit.hp = float(values[3])
 		unit.shield = float(values[4])
 		unit.spawn_protection_remaining = float(values[5])
-		unit.apply_network_animation(str(values[6]), int(values[7]), bool(values[8]), bool(values[9]))
+		var animation_duration := float(values[10]) if values.size() >= 11 else -1.0
+		unit.apply_network_animation(str(values[6]), int(values[7]), bool(values[8]), bool(values[9]), animation_duration)
 		unit.queue_redraw()
 
 
@@ -309,7 +311,8 @@ func _apply_unit_state(unit, descriptor: Dictionary, snap_position := false) -> 
 		str(descriptor.get("animation", "stand")),
 		int(descriptor.get("animation_serial", 0)),
 		bool(descriptor.get("facing_right", unit.team == 0)),
-		bool(descriptor.get("animation_loop", true))
+		bool(descriptor.get("animation_loop", true)),
+		float(descriptor.get("animation_duration", -1.0))
 	)
 	unit.queue_redraw()
 

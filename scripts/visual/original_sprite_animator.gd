@@ -10,6 +10,7 @@ var _parts: Array = []
 var _animation_name := ""
 var _elapsed := 0.0
 var _duration := 0.6
+var _playback_rate := 1.0
 var _loop := true
 var _visual_scale := 1.0
 var _faces_right := false
@@ -17,6 +18,7 @@ var _hidden_parts: Dictionary = {}
 var _flipped_parts_x: Dictionary = {}
 var _flipped_parts_y: Dictionary = {}
 var _part_offset_overrides: Dictionary = {}
+var _animation_part_offset_overrides: Dictionary = {}
 var _additive_material: CanvasItemMaterial
 var _all_additive := false
 var _visual_update_accumulator := 0.0
@@ -83,6 +85,11 @@ func set_part_offset_overrides(overrides: Dictionary) -> void:
 	_update_parts()
 
 
+func set_animation_part_offset_overrides(overrides: Dictionary) -> void:
+	_animation_part_offset_overrides = overrides.duplicate(true)
+	_update_parts()
+
+
 func _ensure_additive_material() -> void:
 	if _additive_material == null:
 		_additive_material = CanvasItemMaterial.new()
@@ -94,16 +101,19 @@ func _apply_facing_scale() -> void:
 	scale = Vector2(-_visual_scale if _faces_right else _visual_scale, _visual_scale)
 
 
-func play(animation_name: String, restart := false, loop := true) -> bool:
+func play(animation_name: String, restart := false, loop := true, target_duration: float = -1.0) -> bool:
 	if not _animations.has(animation_name):
 		return false
 	if animation_name == _animation_name and not restart:
+		_loop = loop
+		_playback_rate = _duration / maxf(0.05, target_duration) if target_duration > 0.0 else 1.0
 		return true
 	_animation_name = animation_name
 	_elapsed = 0.0
 	_loop = loop
 	var animation: Dictionary = _animations[animation_name]
 	_duration = maxf(0.05, float(animation.get("speed_scale", 0.6)))
+	_playback_rate = _duration / maxf(0.05, target_duration) if target_duration > 0.0 else 1.0
 	_parts = animation.get("parts", [])
 	_rebuild_parts()
 	_update_parts()
@@ -113,7 +123,7 @@ func play(animation_name: String, restart := false, loop := true) -> bool:
 func _process(delta: float) -> void:
 	if _animation_name.is_empty():
 		return
-	_elapsed += delta
+	_elapsed += delta * _playback_rate
 	if _loop:
 		_elapsed = fmod(_elapsed, _duration)
 	else:
@@ -137,6 +147,10 @@ func _process(delta: float) -> void:
 		return
 	_visual_update_accumulator = 0.0
 	_update_parts()
+
+
+func get_effective_duration() -> float:
+	return _duration / maxf(0.01, _playback_rate)
 
 
 func _rebuild_parts() -> void:
@@ -189,6 +203,9 @@ func _update_parts() -> void:
 		sprite.position = Vector2(float(offset.get("x", 0.0)), -float(offset.get("y", 0.0)))
 		var position_override: Dictionary = _part_offset_overrides.get(str(part.get("name", "")), {})
 		sprite.position += Vector2(float(position_override.get("x", 0.0)), float(position_override.get("y", 0.0)))
+		var animation_overrides: Dictionary = _animation_part_offset_overrides.get(_animation_name, {})
+		var animation_position_override: Dictionary = animation_overrides.get(str(part.get("name", "")), {})
+		sprite.position += Vector2(float(animation_position_override.get("x", 0.0)), float(animation_position_override.get("y", 0.0)))
 		sprite.rotation_degrees = -float(frame.get("rotation", 0.0))
 		sprite.z_index = int(part.get("origin_x", index))
 		var frame_scale: Dictionary = frame.get("scale", {})

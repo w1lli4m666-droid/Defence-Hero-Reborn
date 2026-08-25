@@ -156,6 +156,7 @@ func setup(definition: Dictionary, battle_ref, team_id: int, spawn_position: Vec
 			_art.set_flipped_parts_x(definition.get("flipped_parts_x", []))
 			_art.set_flipped_parts_y(definition.get("flipped_parts_y", []))
 			_art.set_part_offset_overrides(definition.get("part_offset_overrides", {}))
+			_art.set_animation_part_offset_overrides(definition.get("animation_part_offset_overrides", {}))
 			add_child(_art)
 			_art.position = Vector2(float(definition.get("visual_offset_x", 0.0)), float(definition.get("visual_offset_y", 0.0)))
 			_art.set_facing_right(team == 0)
@@ -272,8 +273,8 @@ func _process(delta: float) -> void:
 		var injured_ally: Combatant = battle.find_injured_ally(self, attack_range)
 		if injured_ally != null:
 			_face_direction(signf(injured_ally.position.x - position.x))
-			_play_animation("attack", true, false)
 			attack_animation_time = minf(0.65, maxf(0.3, attack_interval * 0.55))
+			_play_animation("attack", true, false, attack_animation_time)
 			attack_cooldown = float(trait_value("heal_interval", attack_interval))
 			for _cast in battle.get_special_cast_count(self):
 				if not is_instance_valid(injured_ally) or injured_ally.dead:
@@ -316,15 +317,17 @@ func _process(delta: float) -> void:
 
 func _attack(target: Combatant) -> void:
 	_face_direction(signf(target.position.x - position.x))
-	_play_animation("attack", true, false)
-	attack_animation_time = minf(0.65, maxf(0.28, attack_interval * 0.55))
-	attack_release_remaining = clampf(attack_animation_time * 0.46, 0.13, 0.28)
+	var speed_mult: float = battle.get_attack_speed_multiplier(self)
+	var effective_attack_rate := maxf(0.2, speed_mult * attack_slow_multiplier)
+	var base_animation_time := minf(0.65, maxf(0.28, attack_interval * 0.55))
+	attack_animation_time = clampf(base_animation_time / effective_attack_rate, 0.08, 1.0)
+	attack_release_remaining = clampf(attack_animation_time * 0.46, 0.03, 0.28)
+	_play_animation("attack", true, false, attack_animation_time)
 	_pending_attack_target = target
 	if stealth_active:
 		stealth_active = false
 		modulate.a = 1.0
-	var speed_mult: float = battle.get_attack_speed_multiplier(self)
-	attack_cooldown = attack_interval / maxf(0.2, speed_mult * attack_slow_multiplier)
+	attack_cooldown = attack_interval / effective_attack_rate
 
 
 func _release_pending_attack() -> void:
@@ -504,7 +507,7 @@ func issue_move_order(target_x: float) -> void:
 func play_skill_animation(animation_name: String, duration: float = 0.9) -> bool:
 	if dead or _art == null or animation_name.is_empty():
 		return false
-	if not _art.play(animation_name, true, false):
+	if not _art.play(animation_name, true, false, duration):
 		return false
 	network_animation_serial += 1
 	_pending_attack_target = null
@@ -526,25 +529,26 @@ func _move_horizontal(amount: float) -> void:
 	travel_since_attack += absf(amount)
 
 
-func _play_animation(name: String, restart := false, loop := true) -> void:
+func _play_animation(name: String, restart := false, loop := true, target_duration: float = -1.0) -> void:
 	if _art != null:
-		if _art.play(str(animation_map.get(name, name)), restart, loop) and restart:
+		if _art.play(str(animation_map.get(name, name)), restart, loop, target_duration) and restart:
 			network_animation_serial += 1
 
 
 func get_network_animation_state() -> Array:
 	if _art == null:
-		return ["", network_animation_serial, team == 0, true]
-	return [_art._animation_name, network_animation_serial, _art._faces_right, _art._loop]
+		return ["", network_animation_serial, team == 0, true, 0.6]
+	return [_art._animation_name, network_animation_serial, _art._faces_right, _art._loop, _art.get_effective_duration()]
 
 
-func apply_network_animation(animation_name: String, animation_serial: int, facing_right: bool, loop: bool) -> void:
+func apply_network_animation(animation_name: String, animation_serial: int, facing_right: bool, loop: bool, target_duration: float = -1.0) -> void:
 	if _art == null:
 		return
 	_art.set_facing_right(facing_right)
 	var restart := animation_serial != network_applied_animation_serial
-	if restart or _art._animation_name != animation_name:
-		_art.play(animation_name, restart, loop)
+	var duration_changed := target_duration > 0.0 and absf(_art.get_effective_duration() - target_duration) > 0.001
+	if restart or _art._animation_name != animation_name or _art._loop != loop or duration_changed:
+		_art.play(animation_name, restart, loop, target_duration)
 	network_applied_animation_serial = animation_serial
 
 

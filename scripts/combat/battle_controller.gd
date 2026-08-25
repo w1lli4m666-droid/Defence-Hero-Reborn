@@ -1264,7 +1264,7 @@ func _spawn_barracks_wave(team_id: int) -> int:
 	var barracks := left_barracks if team_id == 0 else right_barracks
 	if barracks == null or not is_instance_valid(barracks) or barracks.dead:
 		return 0
-	var melee_id := "militia" if team_id == 0 else "skeleton"
+	var melee_id := "militia" if team_id == 0 else "zombie"
 	var ranged_id := "archer" if team_id == 0 else "bugfiend"
 	var direction := 1.0 if team_id == 0 else -1.0
 	var spawned := 0

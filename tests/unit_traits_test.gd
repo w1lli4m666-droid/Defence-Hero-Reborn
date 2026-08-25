@@ -33,6 +33,21 @@ func _run() -> void:
 	slasher._process(0.2)
 	_assert(splash_secondary.hp < secondary_hp, "area attack should damage a nearby secondary target after the release frame")
 
+	battle.run_state["attack_speed_mult"] = 2.0
+	slasher.attack_animation_time = 0.0
+	slasher.attack_cooldown = 0.0
+	slasher._attack(splash_primary)
+	_assert(absf(slasher.attack_cooldown - slasher.attack_interval / 2.0) < 0.001, "global attack speed must shorten the real attack cooldown")
+	_assert(absf(slasher._art.get_effective_duration() - slasher.attack_animation_time) < 0.001 and slasher.attack_animation_time < 0.3, "every unit attack animation must accelerate with its effective attack speed")
+	battle.run_state["attack_speed_mult"] = 1.0
+	battle.run_state["hero_attack_speed_mult"] = 6.0
+	battle.hero.attack_animation_time = 0.0
+	battle.hero.attack_cooldown = 0.0
+	battle.hero._attack(splash_primary)
+	_assert(absf(battle.hero.attack_cooldown - battle.hero.attack_interval / 6.0) < 0.001, "max Quick Hammer must deliver the full 500% dark-paladin attack-speed bonus")
+	_assert(battle.hero.attack_animation_time <= 0.081 and absf(battle.hero._art.get_effective_duration() - battle.hero.attack_animation_time) < 0.001, "max Quick Hammer must visibly compress the complete hammer attack animation")
+	battle.run_state["hero_attack_speed_mult"] = 1.0
+
 	var priest: Combatant = battle._spawn("priest", 0, Vector2(680, 390))
 	var wounded: Combatant = battle._spawn("militia", 0, Vector2(710, 390))
 	wounded.take_damage(70.0, null)

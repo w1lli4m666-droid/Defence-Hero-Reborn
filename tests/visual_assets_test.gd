@@ -19,6 +19,11 @@ func _run() -> void:
 	_assert(battle.left_barracks._art != null and battle.right_barracks._art != null, "both barracks crystals should use the original capture-object art")
 	_assert(battle.left_towers.size() == 2 and battle.right_towers.size() == 2, "both factions should render two original-APK defense towers")
 	_assert(battle.left_towers.all(func(tower): return tower._art != null) and battle.right_towers.all(func(tower): return tower._art != null), "every defense tower must render parsed original sprite art")
+	for definition_id in battle.definitions:
+		var definition: Dictionary = battle.definitions[definition_id]
+		if str(definition.get("kind", "")) in ["castle", "tower", "barracks"] or float(definition.get("damage", 0.0)) <= 0.0 or str(definition.get("sprite_data", "")).is_empty():
+			continue
+		_assert(_definition_has_attack_animation(definition), "every damaging unit must map to an original attack animation: " + str(definition_id))
 	_assert(battle.left_castle._art.position.y >= 38.0 and battle.right_castle._art.position.y >= 38.0, "castle artwork should be lowered until it visibly touches the ground")
 	_assert(battle.hero._art._hidden_parts.has("parts30"), "dark paladin front orb parts should be hidden")
 
@@ -85,11 +90,14 @@ func _run() -> void:
 	_assert(allied_tower_bolt.start_position.y <= left_tower.position.y - 61.0, "tower projectile must launch from the tower body instead of the road surface")
 	var right_tower_target := battle._spawn("militia", 0, battle.right_towers[0].position + Vector2(-110, 0))
 	var right_tower: Combatant = battle.right_towers[0]
+	var camera_x_before_enemy_tower := battle.world_camera.position.x
+	battle.world_camera.position.x = right_tower.position.x
 	var mortar_shells_before := battle.get_children().filter(func(child): return child is CombatVisualEffect and child.projectile_mode and str(child.profile.get("id", "")) == "mortar_shell").size()
 	right_tower._attack(right_tower_target)
 	right_tower._process(0.3)
 	var mortar_shells := battle.get_children().filter(func(child): return child is CombatVisualEffect and child.projectile_mode and str(child.profile.get("id", "")) == "mortar_shell")
 	_assert(mortar_shells.size() == mortar_shells_before + 1, "enemy defense tower must visibly fire a travelling mortar shell")
+	battle.world_camera.position.x = camera_x_before_enemy_tower
 	var enemy_tower_shell: CombatVisualEffect = mortar_shells.back()
 	var ally_bolt_art := allied_tower_bolt.get_child(0) as OriginalSpriteAnimator
 	_assert(ally_bolt_art.scale.x < 0.0 and enemy_tower_shell.arc_height >= 120.0, "allied bolt must face its target and the enemy mortar shell must follow a visible high arc")
@@ -132,6 +140,8 @@ func _run() -> void:
 	_assert(battle.hero._art._flipped_parts_y.has("parts101"), "holy archer's embedded drawn arrow should be reversed away from herself")
 	var lower_bow_offset: Dictionary = battle.hero._art._part_offset_overrides.get("parts23", {})
 	_assert(float(lower_bow_offset.get("y", 0.0)) <= -6.0, "holy archer lower bow limb should be rejoined to the grip with the APK-frame offset correction")
+	var stand_bow_offsets: Dictionary = battle.hero._art._animation_part_offset_overrides.get("stand", {})
+	_assert(float(stand_bow_offsets.get("parts23", {}).get("y", 0.0)) <= -30.0, "holy archer's relaxed lower bow limb must receive a stand-only correction without shifting drawn-bow frames")
 	var holy_count_before := battle.get_children().filter(func(child): return child is CombatVisualEffect and str(child.profile.get("id", "")) == "holy_arrow").size()
 	battle.hero._attack(enemy)
 	_assert(battle.hero._art._animation_name == "attack" and battle.hero.attack_release_remaining > 0.0, "holy archer must visibly draw her bow before releasing")
@@ -177,6 +187,21 @@ func _count_bosses(battle: BattleController) -> int:
 		if is_instance_valid(unit) and not unit.dead and unit.kind == "boss":
 			count += 1
 	return count
+
+
+func _definition_has_attack_animation(definition: Dictionary) -> bool:
+	var sprite_data_path := str(definition.get("sprite_data", ""))
+	if not FileAccess.file_exists(sprite_data_path):
+		return false
+	var sprite_data = JSON.parse_string(FileAccess.get_file_as_string(sprite_data_path))
+	if not sprite_data is Dictionary:
+		return false
+	var animation_map: Dictionary = definition.get("animation_map", {})
+	var mapped_attack := str(animation_map.get("attack", "attack"))
+	for animation_value in sprite_data.get("animations", []):
+		if str(animation_value.get("name", "")) == mapped_attack:
+			return true
+	return false
 
 
 func _assert(condition: bool, message: String) -> void:
